@@ -8,6 +8,11 @@ breaking change, and a patch carries only fixes.
 
 ## [Unreleased]
 
+### Security
+
+- Retired the temporary release-age waiver for `0.2.2-rc.5` and its
+  dependencies after every exempt version cleared the seven-day window.
+
 ## [0.17.1] - 2026-11-20
 
 ### Fixed
