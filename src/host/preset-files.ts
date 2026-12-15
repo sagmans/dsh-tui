@@ -11,8 +11,8 @@ import { load as parseYaml } from 'js-yaml'
  * tools, prompt sections, skills, and planning belong to the bundle shipping
  * each of them, so a mode that listed them would mount plugins this bundle does
  * not own — a second registration of what the profile already composed. These
- * files therefore omit those profile-owned plugins. PTC alone includes tool
- * presentation because tool form belongs to the preset mounting scope, not
+ * files therefore omit those profile-owned plugins. PTC alone includes its root
+ * tool registry because tool form belongs to the preset mounting scope, not
  * the session.
  *
  * The harness keeps one row per mode, and each surface bundle owns its own rows:

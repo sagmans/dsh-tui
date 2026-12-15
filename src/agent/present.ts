@@ -31,14 +31,13 @@ function toolResultContent(content: unknown): unknown {
 }
 
 /**
- * The reserved PTC transport's call view, synthesized from recorded arguments.
+ * Replay-safe fallback call view for the reserved PTC transport, synthesized from
+ * recorded arguments.
  *
- * Since harness 0.2.2 the `run_code` definition lives inside the mounted tool
- * executor and the registry refuses to resolve it, so the scoped lookup misses
- * on exactly the calls PTC mode shows the reader. The presentation contract is
- * unchanged and client-safe: the model-authored description is the card's
- * always-visible label and the program rides rawInput, the same facts the
- * harness's own trajectory client reads from the log. Invalid arguments leave
+ * Under a PTC root on harness 0.3+, `ctx.tools.get('run_code', agent)` resolves
+ * the PTC registry's own `presentCall` directly. This fallback still covers
+ * cross-mode or unscoped replay of recorded `run_code` calls when the active
+ * agent runs under a native root or before a root mounts. Invalid arguments leave
  * the row to the transcript's raw-argument fallback rather than guessing.
  */
 function runCodeCallView(name: string, args: unknown): ToolCallView | undefined {
@@ -59,13 +58,25 @@ function runCodeCallView(name: string, args: unknown): ToolCallView | undefined 
  *
  * The scope is the agent whose session is on screen, not the plugin's own
  * composition. An agent preset registers its tools in the agent's scoped world,
- * so a scope-less lookup sees none of them and every card degrades to a bare
- * generic row — which is how a bash card lost its command.
+ * so a scoped lookup runs first to honor per-agent overrides. Under a PTC root
+ * (harness 0.3+), the scoped root exposes only `run_code` and `ctx.tools` offers
+ * no scoped binding lookup, so nested sub-call presentation falls back to the
+ * unscoped host native root (`dsh-base`). On a profile whose unscoped root is
+ * itself PTC or where a tool is registered only inside a preset, nested sub-call
+ * cards degrade gracefully to the transcript's raw-argument fallback.
  */
 export function createToolPresenter(ctx: Context, scope: () => Agent | undefined): ToolPresenter {
   const definition = (name: string) => {
+    const current = scope()
     try {
-      return ctx.tools.get(name, scope())
+      const scoped = ctx.tools.get(name, current)
+      if (scoped !== undefined) return scoped
+    } catch {
+      // Fall back to the unscoped host root if the agent's root is unavailable.
+    }
+    if (current === undefined) return undefined
+    try {
+      return ctx.tools.get(name)
     } catch {
       return undefined
     }

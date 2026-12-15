@@ -121,13 +121,13 @@ with `pnpm vitest run -u`.
 disables none.** The agent plane — tools, prompt sections, skills, commands, and
 planning — belongs to the bundle that ships each of those plugins, and the
 profile's own layers compose it. The shipped modes are selections rather than
-full compositions; only PTC adds a `tool-presentation` plugin. Do not duplicate
+full compositions; only PTC adds a `tool-registry-ptc` plugin. Do not duplicate
 agent rows the profile already registers: duplicate registrations can fail with
 "already registered". Do not disable those profile-owned rows from this surface
 bundle.
 
 **The declared harness range is not the verified list.** The manifest declares
-`>=0.2.2-rc.5 <0.3.0-0`, but lists only `0.2.2-rc.5` as verified. Mounted and
+`>=0.3.0-rc.2 <0.4.0-0`, but lists only `0.3.0-rc.2` as verified. Mounted and
 development harness dependencies pin that release; harness peers are open (`*`)
 and optional. These declarations do not guarantee consumer deduplication.
 `node tools/harness-matrix.mjs` checks manifest consistency, not installed

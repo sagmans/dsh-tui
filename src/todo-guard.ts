@@ -3,7 +3,13 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { ContextFormed, MessageSource } from '@deepseek-ai/dsh-llm'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { UserMessage } from '@deepseek-ai/dsh-session'
-import type { PostToolDecision, ToolExecution, ToolExecutionResult } from '@deepseek-ai/dsh-tools'
+import type {} from '@deepseek-ai/dsh-system-prompt'
+import {
+  type PostToolDecision,
+  RUN_CODE_NAME,
+  type ToolExecution,
+  type ToolExecutionResult,
+} from '@deepseek-ai/dsh-tools'
 import z from '@deepseek-ai/schemastery'
 import { projectionRead } from './agent/projections.ts'
 import type { TodoEntry } from './work.ts'
@@ -37,6 +43,16 @@ const TODO_WRITE_EVENT = 'todo/write'
 /** Projection keys the harness registers for the tool and for plan mode. */
 const TODOS_KEY = 'todos'
 const PLAN_KEY = 'plan'
+/** System-prompt section emitted by PTC roots listing the exact scoped program bindings. */
+const PTC_SDK_SECTION = 'tools:sdk'
+/**
+ * Extract `interface ToolOutputMap { ... }` from the PTC SDK section: unlike
+ * `ToolArgsMap`, top-level bound tool names carry no 2-space JSDoc prose, so
+ * anchoring the match at two leading spaces prevents false positives on nested
+ * schemas or descriptions.
+ */
+const PTC_OUTPUT_MAP_PATTERN = /^interface ToolOutputMap \{([\s\S]*?)^\}/mu
+const PTC_TODO_BINDING_PATTERN = new RegExp(`^ {2}${TODO_WRITE_TOOL}:`, 'mu')
 
 /**
  * The reminder's own message-source kind.
@@ -144,13 +160,18 @@ export function staleReminder(
 ): TodoReminder {
   const shown = open.slice(0, previewItems)
   const omitted = open.length - shown.length
+  const stepUnit = steps === 1 ? 'step' : 'steps'
+  const itemPhrase = open.length === 1 ? 'item is' : 'items are'
+  const lines = [
+    `Your todo list is stale: ${steps} ${stepUnit} have passed without a todo_write, and ${open.length} ${itemPhrase} still open:`,
+    ...shown.map((todo) => `  ${OPEN_GLYPHS[todo.status]} ${todo.content}`),
+  ]
+  if (omitted > 0) lines.push(`  … ${omitted} more`)
+  lines.push(
+    'Update it now: mark finished items completed, mark the item you are working on in_progress, and add work you discovered. Do not leave the list describing earlier work.',
+  )
   return {
-    text: [
-      `Your todo list is stale: ${steps} step${steps === 1 ? '' : 's'} have passed without a todo_write, and ${open.length} item${open.length === 1 ? '' : 's'} ${open.length === 1 ? 'is' : 'are'} still open:`,
-      ...shown.map((todo) => `  ${OPEN_GLYPHS[todo.status]} ${todo.content}`),
-      ...(omitted > 0 ? [`  … ${omitted} more`] : []),
-      'Update it now: mark finished items completed, mark the item you are working on in_progress, and add work you discovered. Do not leave the list describing earlier work.',
-    ].join('\n'),
+    text: lines.join('\n'),
     summary: `todos stale · ${steps} steps`,
   }
 }
@@ -324,14 +345,31 @@ function readPlanActive(ctx: Context, session: object): boolean | undefined {
   return asRecord(read.state)?.active === true
 }
 
-/** Whether `todo_write` is reachable from this agent, so a tool-less preset stays silent. */
-function todoToolAvailable(ctx: Context, agent: Agent): boolean {
+/** Whether a PTC root's rendered `tools:sdk` section binds `todo_write` for this step. */
+function ptcSdkBindsTodo(sdkText: string): boolean {
+  const outputMap = PTC_OUTPUT_MAP_PATTERN.exec(sdkText)?.[1]
+  return outputMap !== undefined && PTC_TODO_BINDING_PATTERN.test(outputMap)
+}
+
+/** Whether `todo_write` is reachable from this agent, so restricted or tool-less presets stay silent. */
+function todoToolAvailable(
+  ctx: Context,
+  agent: Agent,
+  ptcTodoVisible: WeakMap<object, boolean>,
+): boolean {
   try {
-    // `get` is presentation-agnostic: under PTC the model sees only `run_code`,
-    // but the sub-dispatch it programs still reaches `todo_write`, so a scan of
-    // the wire schemas would wrongly silence the guard in the default mode.
-    // Read live: a cached answer would outlive a registry that changed.
-    return ctx.tools.get(TODO_WRITE_TOOL, agent) !== undefined
+    // Read live: a cached answer would outlive a registry that changed. Under a
+    // native root `get(name, agent)` resolves the agent's callable tools directly,
+    // honoring per-agent restrictions. Under a PTC root (harness 0.3+),
+    // `get(name, agent)` exposes only `run_code`, so we check the exact per-agent
+    // binding recorded from that agent's `tools:sdk` assembly instead of guessing
+    // from the unscoped host root (which would misclassify restricted subagents
+    // and miss host-wide PTC or preset-local tool profiles).
+    if (ctx.tools.get(TODO_WRITE_TOOL, agent) !== undefined) return true
+    if (ctx.tools.get(RUN_CODE_NAME, agent) !== undefined) {
+      return ptcTodoVisible.get(agent) === true
+    }
+    return false
   } catch {
     // A torn-down scope answers nothing; the next call asks again rather than
     // remembering a transient failure as a permanent silence.
@@ -349,6 +387,24 @@ function todoToolAvailable(ctx: Context, agent: Agent): boolean {
 export function apply(ctx: Context, config: Partial<TodoGuardConfig> = {}): void {
   const resolved = resolveTodoGuardConfig(config)
   const guard = new TodoGuard(resolved)
+  const ptcTodoVisible = new WeakMap<object, boolean>()
+
+  ctx.on('system-prompt/assemble', async (_assembly, context, next) => {
+    const presentation = await next()
+    // Observe only real model-step assemblies (`toolStep` present) after
+    // inner middleware settles so sideband or diagnostic assemblies (which
+    // omit `toolStep` and render empty `tools:sdk`) cannot clear the active
+    // step's PTC bindings.
+    if (context.agent !== undefined && context.toolStep !== undefined) {
+      const sdk = presentation.sections.find((section) => section.name === PTC_SDK_SECTION)
+      if (sdk !== undefined && sdk.retire !== true && sdk.text.length > 0) {
+        ptcTodoVisible.set(context.agent, ptcSdkBindsTodo(sdk.text))
+      } else {
+        ptcTodoVisible.delete(context.agent)
+      }
+    }
+    return presentation
+  })
 
   ctx.on('session/event', (session, event) => {
     guard.onEvent(session, event.type)
@@ -371,7 +427,7 @@ export function apply(ctx: Context, config: Partial<TodoGuardConfig> = {}): void
           ? undefined
           : guard.observe(agent.session, {
               toolName: exec.name,
-              hasTodoTool: todoToolAvailable(ctx, agent),
+              hasTodoTool: todoToolAvailable(ctx, agent, ptcTodoVisible),
               planActive: readPlanActive(ctx, agent.session),
               todos: readTodos(ctx, agent.session),
             })

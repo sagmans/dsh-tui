@@ -1,4 +1,3 @@
-import type { LauncherAgentIdentity } from '@deepseek-ai/dsh-agent-loop'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { escapeTerminalText } from './terminal-text.ts'
 
@@ -61,10 +60,13 @@ export function resolveLaunchIntent(input: {
  * Use the same fresh-session naming convention as /new and forks; the UUID
  * distinguishes conversations. Resuming must preserve the supplied lookup key.
  */
-export function identityOf(intent: LaunchIntent, uuid: string): LauncherAgentIdentity {
+export function launchSessionOf(
+  intent: LaunchIntent,
+  uuid: string,
+): { readonly sessionId: SessionId; readonly resume: boolean } {
   return intent.resumeId === ''
-    ? { id: SessionId(`tui-session-${uuid}`), resume: false }
-    : { id: SessionId(intent.resumeId), resume: true }
+    ? { sessionId: SessionId(`tui-session-${uuid}`), resume: false }
+    : { sessionId: SessionId(intent.resumeId), resume: true }
 }
 
 /** Profile the surface is installed into; only used for the resume hint. */

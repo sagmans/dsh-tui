@@ -23,6 +23,7 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { stripVTControlCharacters } from 'node:util'
 // A named import: js-yaml 5 drops the default export that 4.x also offered.
 import { dump as dumpYaml } from 'js-yaml'
 import pty from 'node-pty'
@@ -750,8 +751,15 @@ async function run(scenario, reused) {
   let failed
   try {
     if (scenario.startupError) {
-      // Cordis reports rejected activation without exiting the host; cleanup still owns that private process.
-      await wait(() => screen.text().includes(scenario.startupError), 'rejected startup')
+      // Cordis reports rejected activation without exiting the host; cleanup still owns that
+      // private process. Long validation stack traces can scroll the diagnostic headline above
+      // the 24-row viewport, so match stripped raw primary-screen bytes alongside the screen.
+      await wait(
+        () =>
+          screen.text().includes(scenario.startupError) ||
+          stripVTControlCharacters(raw).includes(scenario.startupError),
+        'rejected startup',
+      )
       if (raw.includes(ENTER_ALTERNATE_SCREEN)) throw new Error(REJECTED_STARTUP_SCREEN_ERROR)
       snapshot(0)
       if (scenario.profiling !== undefined) {

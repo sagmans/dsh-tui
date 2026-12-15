@@ -8,8 +8,34 @@ breaking change, and a patch carries only fixes.
 
 ## [Unreleased]
 
+### Compatibility
+
+- Verified harness release moves to dsh `0.3.0-rc.2`, the release the registry
+  serves as `latest`. Mounted and development harness packages follow it,
+  `@deepseek-ai/schemastery` moves to `3.20.0`, `@deepseek-ai/cordis`
+  development dependency moves to `4.2.0`, and the declared range becomes
+  `>=0.3.0-rc.2 <0.4.0-0`.
+- Dropped the removed `CONFIGURED_AGENT_IDENTITIES_KEY` and `MAIN_AGENT_ID`
+  references from startup, removed the orphaned `@deepseek-ai/dsh-agent-loop`
+  peer/dev dependency, and simplified launch identity resolution to return
+  `TuiStartup` directly.
+- Updated `presets/ptc.patch.yml` to mount `@deepseek-ai/dsh-tool-registry-ptc`
+  directly instead of the deprecated `@deepseek-ai/dsh-agent-tool-presentation`
+  wrapper.
+- Updated tool call/result presentation (`src/agent/present.ts`) and
+  `tui-todo-guard` (`src/todo-guard.ts`) for the `0.3.0` root tool registry
+  contract: under a PTC root, scoped `ctx.tools.get(name, agent)` exposes only
+  `run_code`, so presentation falls back to the host's unscoped native root for
+  nested sub-calls and `tui-todo-guard` reads each agent's assembled `tools:sdk`
+  section so restricted PTC subagents stay silent.
+
 ### Security
 
+- Development installs temporarily exempt the exact versions of DeepSeek Harness
+  `0.3.0-rc.2` and its locked dependencies (39 packages) from the seven-day
+  release-age window, with the owner's approval. Remove the waiver on or after
+  `2026-12-21 08:46 UTC`, when the youngest entry
+  (`@deepseek-ai/dsh-cordis-host-runner@0.3.0-rc.2`) clears the window.
 - Retired the temporary release-age waiver for `0.2.2-rc.5` and its
   dependencies after every exempt version cleared the seven-day window.
 

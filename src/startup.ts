@@ -2,16 +2,12 @@ import { randomUUID } from 'node:crypto'
 import { performance } from 'node:perf_hooks'
 import { createInterface } from 'node:readline/promises'
 import type { Context } from '@deepseek-ai/cordis'
-import {
-  CONFIGURED_AGENT_IDENTITIES_KEY,
-  type LauncherAgentIdentity,
-} from '@deepseek-ai/dsh-agent-loop'
 import { parseCmdline } from '@deepseek-ai/dsh-cmdline'
 import { Command } from 'commander'
 import type { TuiStartup } from './contracts.ts'
 import {
-  identityOf,
   LaunchUsageError,
+  launchSessionOf,
   PROFILE_NAME,
   resolveLaunchIntent,
   resumeHint,
@@ -39,9 +35,6 @@ export const inject = ['cmdlineArgs']
 
 export { PROFILE_NAME } from './identity.ts'
 
-/** Align a configured `main` agent with the TUI session; exact-id lookup leaves other agents unchanged. */
-export const MAIN_AGENT_ID = 'main'
-
 /** Context key of the parsed launch service consumed by the tui row. */
 export const TUI_STARTUP_SERVICE = 'tuiStartup'
 
@@ -67,7 +60,7 @@ interface LaunchOptions {
 }
 
 /**
- * Resolve the launch identity and the startup service both actions publish.
+ * Resolve the startup service both actions publish.
  *
  * Shared because the surface row injects `tuiStartup` and reads its own config
  * from it: an invocation that published no startup, the listing included, would
@@ -78,7 +71,7 @@ function launchOf(
   mode: string | undefined,
   session: string | undefined,
   options: LaunchOptions,
-): { readonly identity: LauncherAgentIdentity; readonly startup: TuiStartup } | undefined {
+): TuiStartup | undefined {
   let intent: ReturnType<typeof resolveLaunchIntent>
   try {
     intent = resolveLaunchIntent({
@@ -95,19 +88,80 @@ function launchOf(
     }
     throw error
   }
-  const identity = identityOf(intent, randomUUID())
+  const { sessionId, resume } = launchSessionOf(intent, randomUUID())
   return {
-    identity,
-    startup: {
-      sessionId: identity.id,
-      resume: identity.resume,
-      resumePicker: intent.resumePicker,
-      model: options.model?.trim() || undefined,
-      provider: options.provider?.trim() || undefined,
-      preset: options.preset?.trim() || undefined,
-      color: options.color !== false,
-      bell: options.bell !== false,
-    },
+    sessionId,
+    resume,
+    resumePicker: intent.resumePicker,
+    model: options.model?.trim() || undefined,
+    provider: options.provider?.trim() || undefined,
+    preset: options.preset?.trim() || undefined,
+    color: options.color !== false,
+    bell: options.bell !== false,
+  }
+}
+
+/**
+ * Install bundled skills, prompting before overwriting local edits unless `--update` is passed.
+ *
+ * Kept outside `apply` so skill-installation prompt/exit handling stays isolated
+ * from Commander wiring and works cleanly without publishing `tuiStartup`.
+ */
+function runInstallSkills(ctx: Context, options: { update?: boolean }): void {
+  const exit = ctx.get('appExit')
+  if (exit === undefined) throw new Error('dsh --profile tui: the launcher must provide appExit')
+  const fail = (error: unknown): void => {
+    process.stderr.write(
+      `dsh --profile tui install-skills: ${error instanceof Error ? error.message : String(error)}\n`,
+    )
+    exit(1)
+  }
+  const install = (update: boolean): void => {
+    for (const destination of installBundledSkills(undefined, update)) {
+      process.stdout.write(`Installed ${destination}\n`)
+    }
+    exit(0)
+  }
+
+  // Replacement discards local skill edits, so require --update or affirmative
+  // consent. Both streams must be interactive for the prompt; refusal is the default.
+  if (options.update === true) {
+    try {
+      install(true)
+    } catch (error) {
+      fail(error)
+    }
+    return
+  }
+  try {
+    install(false)
+  } catch (error) {
+    if (!(error instanceof SkillAlreadyExistsError)) {
+      fail(error)
+      return
+    }
+    if (!process.stdin.isTTY || !process.stdout.isTTY) {
+      fail(new Error(`${error.message}; rerun with --update in non-interactive mode`))
+      return
+    }
+
+    // parseCmdline uses synchronous Commander.parse, so handle the prompt promise here.
+    const confirmUpdate = async (): Promise<void> => {
+      const readline = createInterface({ input: process.stdin, output: process.stdout })
+      let answer: string
+      try {
+        answer = await readline.question(`Update existing skill at ${error.destination}? [y/N] `)
+      } finally {
+        readline.close()
+      }
+      if (!/^(y|yes)$/i.test(answer.trim())) {
+        process.stdout.write(`Unchanged ${error.destination}\n`)
+        exit(0)
+        return
+      }
+      install(true)
+    }
+    void confirmUpdate().catch(fail)
   }
 }
 
@@ -140,66 +194,7 @@ export function apply(ctx: Context): void {
     .command('install-skills')
     .description('install or update the bundled skills in ~/.agents/skills/')
     .option('--update', 'replace an existing skill without asking')
-    .action((options: { update?: boolean }) => {
-      const exit = ctx.get('appExit')
-      if (exit === undefined)
-        throw new Error('dsh --profile tui: the launcher must provide appExit')
-      const fail = (error: unknown): void => {
-        process.stderr.write(
-          `dsh --profile tui install-skills: ${error instanceof Error ? error.message : String(error)}\n`,
-        )
-        exit(1)
-      }
-      const install = (update: boolean): void => {
-        for (const destination of installBundledSkills(undefined, update)) {
-          process.stdout.write(`Installed ${destination}\n`)
-        }
-        exit(0)
-      }
-
-      // Replacement discards local skill edits, so require --update or affirmative
-      // consent. Both streams must be interactive for the prompt; refusal is the default.
-      if (options.update === true) {
-        try {
-          install(true)
-        } catch (error) {
-          fail(error)
-        }
-        return
-      }
-      try {
-        install(false)
-      } catch (error) {
-        if (!(error instanceof SkillAlreadyExistsError)) {
-          fail(error)
-          return
-        }
-        if (!process.stdin.isTTY || !process.stdout.isTTY) {
-          fail(new Error(`${error.message}; rerun with --update in non-interactive mode`))
-          return
-        }
-
-        // parseCmdline uses synchronous Commander.parse, so handle the prompt promise here.
-        const confirmUpdate = async (): Promise<void> => {
-          const readline = createInterface({ input: process.stdin, output: process.stdout })
-          let answer: string
-          try {
-            answer = await readline.question(
-              `Update existing skill at ${error.destination}? [y/N] `,
-            )
-          } finally {
-            readline.close()
-          }
-          if (!/^(y|yes)$/i.test(answer.trim())) {
-            process.stdout.write(`Unchanged ${error.destination}\n`)
-            exit(0)
-            return
-          }
-          install(true)
-        }
-        void confirmUpdate().catch(fail)
-      }
-    })
+    .action((options: { update?: boolean }) => runInstallSkills(ctx, options))
 
   program
     .command('list-models')
@@ -209,20 +204,20 @@ export function apply(ctx: Context): void {
       // row's action runs as soon as its injected tuiStartup exists and must
       // already know this run lists instead of claiming the terminal.
       ctx.provide(LIST_MODELS_SERVICE, true)
-      const launch = launchOf(program, undefined, undefined, {})
-      if (launch === undefined) return
-      ctx.provide(TUI_STARTUP_SERVICE, launch.startup)
+      const startup = launchOf(program, undefined, undefined, {})
+      if (startup === undefined) return
+      ctx.provide(TUI_STARTUP_SERVICE, startup)
     })
 
   program.action(
     (mode: string | undefined, session: string | undefined, options: LaunchOptions) => {
-      const launch = launchOf(program, mode, session, options)
-      if (launch === undefined) return
+      const startup = launchOf(program, mode, session, options)
+      if (startup === undefined) return
       if (options.profiling === true) {
         const profileContext = ctx.get(PROFILE_CONTEXT_SERVICE) as { home?: string } | undefined
         const profiling = createLifecycleProfiler({
           home: profileContext?.home ?? dshHomeDir(),
-          sessionId: String(launch.identity.id),
+          sessionId: String(startup.sessionId),
           cliStartedAtMs,
           moduleLoadedAtMs: MODULE_LOADED_AT_MS,
         })
@@ -230,13 +225,11 @@ export function apply(ctx: Context): void {
         ctx.provide(TUI_PROFILING_SERVICE, profiling)
         ctx.get(APP_READY_SERVICE)?.onReady(() => profiling.mark(PROFILE_MILESTONE.launcherReady))
       }
-      // Keep an optional configured main agent aligned with the surface's launch identity.
-      // The initial recovery hint must name that same session; it cannot follow later forks
-      // or switches. Terminal shutdown builds its hint from the active session instead.
+      // Publish the startup config and initial recovery hint together; terminal shutdown
+      // builds its final hint from whichever session is active when the surface exits.
       const finishPublication = ctx.get(TUI_PROFILING_SERVICE)?.begin(PROFILE_PHASE.publication)
-      ctx.provide(CONFIGURED_AGENT_IDENTITIES_KEY, { [MAIN_AGENT_ID]: launch.identity })
-      ctx.provide(TUI_STARTUP_SERVICE, launch.startup)
-      ctx.provide('tuiGoodbyeMessage', resumeHint(launch.identity.id, PROFILE_NAME))
+      ctx.provide(TUI_STARTUP_SERVICE, startup)
+      ctx.provide('tuiGoodbyeMessage', resumeHint(startup.sessionId, PROFILE_NAME))
       finishPublication?.()
     },
   )
