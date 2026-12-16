@@ -198,40 +198,40 @@ exports[`golden frames > renders normalized elapsed boundaries at 40 columns 1`]
     "zai-coding-cn/glm-5.3 (max) ·",
     "workspace-write · ctx 17.5k/1.0M · cache",
     "87% ·",
-    "~/source/opensource/deepseek-harness/mas",
-    "ter",
+    "~/work/cobalt-harbor/sample-workspace/tr",
+    "unk",
   ],
   [
     "▶ working 59s · standard ·",
     "zai-coding-cn/glm-5.3 (max) ·",
     "workspace-write · ctx 17.5k/1.0M · cache",
     "87% ·",
-    "~/source/opensource/deepseek-harness/mas",
-    "ter",
+    "~/work/cobalt-harbor/sample-workspace/tr",
+    "unk",
   ],
   [
     "▶ working 1m59s · standard ·",
     "zai-coding-cn/glm-5.3 (max) ·",
     "workspace-write · ctx 17.5k/1.0M · cache",
     "87% ·",
-    "~/source/opensource/deepseek-harness/mas",
-    "ter",
+    "~/work/cobalt-harbor/sample-workspace/tr",
+    "unk",
   ],
   [
     "▶ working 59m59s · standard ·",
     "zai-coding-cn/glm-5.3 (max) ·",
     "workspace-write · ctx 17.5k/1.0M · cache",
     "87% ·",
-    "~/source/opensource/deepseek-harness/mas",
-    "ter",
+    "~/work/cobalt-harbor/sample-workspace/tr",
+    "unk",
   ],
   [
     "▶ working 1h00m · standard ·",
     "zai-coding-cn/glm-5.3 (max) ·",
     "workspace-write · ctx 17.5k/1.0M · cache",
     "87% ·",
-    "~/source/opensource/deepseek-harness/mas",
-    "ter",
+    "~/work/cobalt-harbor/sample-workspace/tr",
+    "unk",
   ],
 ]
 `;
@@ -240,23 +240,23 @@ exports[`golden frames > renders normalized elapsed boundaries at 80 columns 1`]
 [
   [
     "▶ working 0s · standard · zai-coding-cn/glm-5.3 (max) · workspace-write · ctx",
-    "17.5k/1.0M · cache 87% · ~/source/opensource/deepseek-harness/master",
+    "17.5k/1.0M · cache 87% · ~/work/cobalt-harbor/sample-workspace/trunk",
   ],
   [
     "▶ working 59s · standard · zai-coding-cn/glm-5.3 (max) · workspace-write · ctx",
-    "17.5k/1.0M · cache 87% · ~/source/opensource/deepseek-harness/master",
+    "17.5k/1.0M · cache 87% · ~/work/cobalt-harbor/sample-workspace/trunk",
   ],
   [
     "▶ working 1m59s · standard · zai-coding-cn/glm-5.3 (max) · workspace-write · ctx",
-    "17.5k/1.0M · cache 87% · ~/source/opensource/deepseek-harness/master",
+    "17.5k/1.0M · cache 87% · ~/work/cobalt-harbor/sample-workspace/trunk",
   ],
   [
     "▶ working 59m59s · standard · zai-coding-cn/glm-5.3 (max) · workspace-write ·",
-    "ctx 17.5k/1.0M · cache 87% · ~/source/opensource/deepseek-harness/master",
+    "ctx 17.5k/1.0M · cache 87% · ~/work/cobalt-harbor/sample-workspace/trunk",
   ],
   [
     "▶ working 1h00m · standard · zai-coding-cn/glm-5.3 (max) · workspace-write · ctx",
-    "17.5k/1.0M · cache 87% · ~/source/opensource/deepseek-harness/master",
+    "17.5k/1.0M · cache 87% · ~/work/cobalt-harbor/sample-workspace/trunk",
   ],
 ]
 `;
@@ -342,12 +342,12 @@ exports[`golden frames > renders the session picker at 80 columns 1`] = `
   "rows": [
     {
       "current": true,
-      "description": "/Users/dev/source/opensource/deepseek-harness/master · 4m ago · 22 events",
+      "description": "/Users/quinn/work/cobalt-harbor/sample-workspace/trunk · 4m ago · 22 events",
       "label": "dock polish",
     },
     {
       "current": false,
-      "description": "/Users/dev/source/opensource/deepseek-harness/master · 15m ago · 41 events",
+      "description": "/Users/quinn/work/cobalt-harbor/sample-workspace/trunk · 15m ago · 41 events",
       "label": "tui-session-f38b6841-9229-4c2f-8c82-0ced1eee68ea",
     },
   ],
@@ -384,22 +384,22 @@ exports[`golden frames > renders the status row at 40 columns 1`] = `
   "zai-coding-cn/glm-5.3 (max) ·",
   "workspace-write · ctx 17.5k/1.0M · cache",
   "87% ·",
-  "~/source/opensource/deepseek-harness/mas",
-  "ter",
+  "~/work/cobalt-harbor/sample-workspace/tr",
+  "unk",
 ]
 `;
 
 exports[`golden frames > renders the status row at 80 columns 1`] = `
 [
   "● ready · standard · zai-coding-cn/glm-5.3 (max) · workspace-write · ctx",
-  "17.5k/1.0M · cache 87% · ~/source/opensource/deepseek-harness/master",
+  "17.5k/1.0M · cache 87% · ~/work/cobalt-harbor/sample-workspace/trunk",
 ]
 `;
 
 exports[`golden frames > renders the status row with parked drafts at 80 columns 1`] = `
 [
   "● ready · standard · zai-coding-cn/glm-5.3 (max) · workspace-write · stash 3 ·",
-  "ctx 17.5k/1.0M · cache 87% · ~/src/app",
+  "ctx 17.5k/1.0M · cache 87% · ~/work/app",
 ]
 `;
 

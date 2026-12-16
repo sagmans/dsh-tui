@@ -8,6 +8,11 @@ breaking change, and a patch carries only fixes.
 
 ## [Unreleased]
 
+### Changed
+
+- Replaced workstation-specific directory paths in golden frame fixtures and
+  snapshots with synthetic workspace paths preserving the wrapping boundaries.
+
 ## [0.18.0] - 2026-12-16
 
 ### Compatibility

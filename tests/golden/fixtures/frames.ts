@@ -57,8 +57,8 @@ const STATUS_FACTS: StatusFacts = {
   cacheRate: 0.87,
   uncachedInputTokens: 2_300,
   outputTokens: 3_100,
-  cwd: '/Users/dev/source/opensource/deepseek-harness/master',
-  home: '/Users/dev',
+  cwd: '/Users/quinn/work/cobalt-harbor/sample-workspace/trunk',
+  home: '/Users/quinn',
 }
 /** Freeze elapsed boundary rows so normalized clock labels stay reviewable as actual frames. */
 export function elapsedStatus(): StatusBar[] {
@@ -272,7 +272,7 @@ export function parkedStatus(count: number, frameTheme = theme): StatusBar {
   return new StatusBar(
     () => ({
       ...STATUS_FACTS,
-      cwd: '/Users/dev/src/app',
+      cwd: '/Users/quinn/work/app',
       stashed: count,
     }),
     frameTheme,
@@ -456,13 +456,13 @@ export function pickerCard(): SessionPicker {
     [
       {
         id: 'tui-session-33e6ddc3-c871-4534-aae1-8c38f7cf69a2',
-        cwd: '/Users/dev/source/opensource/deepseek-harness/master',
+        cwd: '/Users/quinn/work/cobalt-harbor/sample-workspace/trunk',
         createdAt: NOW - 240_000,
         eventCount: 22,
       },
       {
         id: 'tui-session-f38b6841-9229-4c2f-8c82-0ced1eee68ea',
-        cwd: '/Users/dev/source/opensource/deepseek-harness/master',
+        cwd: '/Users/quinn/work/cobalt-harbor/sample-workspace/trunk',
         createdAt: NOW - 900_000,
         eventCount: 41,
       },
