@@ -8,6 +8,8 @@ breaking change, and a patch carries only fixes.
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-16
+
 ### Compatibility
 
 - Verified harness release moves to dsh `0.3.0-rc.2`, the release the registry
@@ -31,6 +33,10 @@ breaking change, and a patch carries only fixes.
 
 ### Security
 
+- Refreshed the development and `compat/pi-tui` lockfiles to `semver@7.8.6` for
+  `GHSA-rfgr-cjwv-66j6` (`CVE-2026-137201`) and retired the obsolete `zod`
+  workspace override.
+- The tag release workflow moves to Node `24.22.3`, matching `mise.toml`.
 - Development installs temporarily exempt the exact versions of DeepSeek Harness
   `0.3.0-rc.2` and its locked dependencies (39 packages) from the seven-day
   release-age window, with the owner's approval. Remove the waiver on or after
@@ -1685,7 +1691,8 @@ Not published: release signature verification failed. Its changes ship in
 - Publication through npm OIDC trusted publishing, with the first version
   bootstrapped by hand ([#5](https://github.com/sagmans/dsh-tui/pull/5)).
 
-[Unreleased]: https://github.com/sagmans/dsh-tui/compare/v0.17.1...HEAD
+[Unreleased]: https://github.com/sagmans/dsh-tui/compare/v0.18.0...HEAD
+[0.18.0]: https://github.com/sagmans/dsh-tui/compare/v0.17.1...v0.18.0
 [0.17.1]: https://github.com/sagmans/dsh-tui/compare/v0.17.0...v0.17.1
 [0.17.0]: https://github.com/sagmans/dsh-tui/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/sagmans/dsh-tui/compare/v0.15.0...v0.16.0
