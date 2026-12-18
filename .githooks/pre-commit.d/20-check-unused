@@ -1,13 +1,64 @@
 #!/bin/sh
-# Type-checks for unused locals and parameters when staged TypeScript changed.
-# The whole project is checked (working tree), which is accepted for speed.
+# Type-checks for unused locals and parameters against the staged index snapshot
+# when staged TypeScript, tsconfig, or manifest files changed, preventing a
+# dirty worktree from hiding or failing a partial commit.
 set -eu
 
-# Helpers (staged_git, pushed_shas, at_sha, darwin_only) from .githooks/lib.
+CHECK_UNUSED_TIMEOUT_SECONDS=120
+
+# Helpers (staged_git, pushed_shas, at_sha, darwin_only, run_step) from .githooks/lib.
 # shellcheck source=/dev/null
 . "${HOOK_HELPERS:?run from .githooks (scripts/setup-hooks)}"
 
-if staged_git diff --cached --quiet --diff-filter=ACMR -- '*.ts' '*.tsx' '*.mts' '*.cts'; then
+if staged_git diff --cached --quiet --diff-filter=ACMRDT -- '*.ts' '*.tsx' '*.mts' '*.cts' 'tsconfig*.json' 'package.json'; then
 	exit 0
 fi
-pnpm run check:unused
+
+top=$(git rev-parse --show-toplevel)
+tsc="$top/node_modules/.bin/tsc"
+if [ ! -x "$tsc" ]; then
+	echo "pre-commit: $(basename -- "$0"): TypeScript compiler is not installed; run pnpm install" >&2
+	exit 1
+fi
+
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/hook-check-unused.XXXXXX") || exit 1
+# Only the mktemp directory this hook created, never a computed parent.
+cleanup() {
+	case "$tmp" in
+	*/hook-check-unused.*) rm -rf -- "$tmp" ;;
+	esac
+}
+# A signal still ends the hook with a failure after the cleanup.
+trap cleanup EXIT
+trap 'cleanup; exit 130' INT
+trap 'cleanup; exit 143' TERM
+
+# Symlinks in the staged index could redirect reads outside the scratch copy.
+stage_dump="$tmp/stage"
+stage_lines="$tmp/stage-lines"
+staged_git ls-files --stage -z >"$stage_dump" || exit 1
+tr '\n\0' ' \n' <"$stage_dump" >"$stage_lines" || exit 1
+symlink_rc=0
+grep -q '^120000 ' "$stage_lines" || symlink_rc=$?
+if [ "$symlink_rc" -eq 0 ]; then
+	echo "pre-commit: $(basename -- "$0"): staged symlinks are not supported" >&2
+	exit 1
+elif [ "$symlink_rc" -ne 1 ]; then
+	echo "pre-commit: $(basename -- "$0"): failed to inspect staged index" >&2
+	exit 1
+fi
+
+staged_git checkout-index --all --prefix="$tmp/root/" || exit 1
+if [ -e "$tmp/root/node_modules" ] || [ -L "$tmp/root/node_modules" ]; then
+	echo "pre-commit: $(basename -- "$0"): node_modules cannot be tracked in the staged index" >&2
+	exit 1
+fi
+ln -s "$top/node_modules" "$tmp/root/node_modules" || exit 1
+
+# Invoked indirectly via run_step, which runs the check under a hard timeout.
+# shellcheck disable=SC2329
+run_check_unused() {
+	(cd "$tmp/root" && "$tsc" -p tsconfig.json --noEmit --noUnusedLocals --noUnusedParameters)
+}
+
+run_step 'check:unused' "$CHECK_UNUSED_TIMEOUT_SECONDS" run_check_unused

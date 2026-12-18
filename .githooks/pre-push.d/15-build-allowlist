@@ -16,7 +16,11 @@ LOCK='pnpm-lock.yaml'
 POLICY='pnpm-workspace.yaml'
 # Marks a build-policy change among the package@version items in the warning.
 POLICY_ITEM='policy'
-Z40=0000000000000000000000000000000000000000
+
+# Helpers (is_null_oid, is_valid_ref_oids, push_destination) from .githooks/lib.
+# shellcheck source=/dev/null
+. "${HOOK_HELPERS:?run from .githooks (scripts/setup-hooks)}"
+
 # Packages allowed to build at commit $1 (exact names, "name: true").
 allowed_at() {
 	git show "$1:$POLICY" 2>/dev/null | awk '
@@ -48,17 +52,28 @@ ba_lines=$(grep -v -e '^refs/tags/' -- "$HOOK_STDIN_FILE") || [ $? -eq 1 ] || {
 	echo "pre-push: $(basename -- "$0"): cannot read the pushed refs" >&2
 	exit 1
 }
+[ -n "$ba_lines" ] || exit 0
+
+push_destination "${HOOK_PUSH_REMOTE:-}" || exit 1
+
 while read -r ba_ref ba_local _ba_remote_ref ba_remote; do
 	[ -n "$ba_ref" ] || continue
-	[ "$ba_local" != "$Z40" ] || continue
-	if [ "$ba_remote" != "$Z40" ] && git cat-file -e "$ba_remote^{commit}" 2>/dev/null; then
+	if ! is_valid_ref_oids "$ba_local" "$ba_remote"; then
+		echo "pre-push: $(basename -- "$0"): malformed ref line for $ba_ref" >&2
+		exit 1
+	fi
+	is_null_oid "$ba_local" && continue
+	base=''
+	if ! is_null_oid "$ba_remote" && git cat-file -e "$ba_remote^{commit}" 2>/dev/null; then
 		base=$ba_remote
-	else
-		base=$(git merge-base "$ba_local" refs/remotes/origin/HEAD 2>/dev/null ||
-			git merge-base "$ba_local" refs/remotes/origin/main 2>/dev/null || true)
+	elif [ -n "$PUSH_BASE_SHA" ] && git cat-file -e "$PUSH_BASE_SHA^{commit}" 2>/dev/null; then
+		base=$(git merge-base "$ba_local" "$PUSH_BASE_SHA" 2>/dev/null || true)
+	elif [ -n "$PUSH_TRACKING_REMOTE" ]; then
+		base=$(git merge-base "$ba_local" "refs/remotes/$PUSH_TRACKING_REMOTE/HEAD" 2>/dev/null ||
+			git merge-base "$ba_local" "refs/remotes/$PUSH_TRACKING_REMOTE/main" 2>/dev/null || true)
 	fi
 	if [ -z "$base" ]; then
-		echo "pre-push: $(basename -- "$0"): no base to compare $ba_ref against; fetch origin first" >&2
+		echo "pre-push: $(basename -- "$0"): no base to compare $ba_ref against; fetch the push remote first" >&2
 		exit 1
 	fi
 	need=''

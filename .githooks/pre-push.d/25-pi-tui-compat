@@ -1,5 +1,4 @@
 #!/bin/sh
-# shellcheck disable=SC3043  # `local` is supported by every sh we target
 # Runs the gates again on the newest pi-tui release in the supported range.
 # The shipped pin is the range floor, which 20-verify proves; this run installs
 # compat/pi-tui's committed manifest and lockfile instead, so a release inside
@@ -37,24 +36,29 @@ run_compat() {
 	checks || return 1
 }
 
-compat_at() {
-	local sha tmp rc
+# Runs inside a subshell so its worktree cleanup traps stay isolated from
+# run_step's own signal trap handling.
+compat_at() (
 	sha=$1
-	tmp=$(mktemp -d "${TMPDIR:-/tmp}/pi-tui-compat.XXXXXX") || return 1
-	git worktree add -q --detach "$tmp/wt" "$sha" || {
-		rmdir "$tmp"
-		return 1
-	}
-	rc=0
-	# git's per-repo variables would point the run back at the pushing worktree.
-	(cd "$tmp/wt" && unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE && run_compat) || rc=$?
-	git worktree remove --force "$tmp/wt" >/dev/null 2>&1 || true
+	compat_tmp=$(mktemp -d "${TMPDIR:-/tmp}/pi-tui-compat.XXXXXX") || return 1
 	# Only the mktemp directory this call created, never a computed parent.
-	case "$tmp" in
-	*/pi-tui-compat.*) rm -rf -- "$tmp" ;;
-	esac
-	return "$rc"
-}
+	# shellcheck disable=SC2329
+	cleanup_compat() {
+		if [ -d "$compat_tmp/wt" ]; then
+			git worktree remove --force "$compat_tmp/wt" >/dev/null 2>&1 || true
+		fi
+		case "$compat_tmp" in
+		*/pi-tui-compat.*) rm -rf -- "$compat_tmp" ;;
+		esac
+	}
+	trap cleanup_compat EXIT
+	trap 'cleanup_compat; exit 130' INT
+	trap 'cleanup_compat; exit 143' TERM
+
+	git worktree add -q --detach "$compat_tmp/wt" "$sha" || return 1
+	# git's per-repo variables would point the run back at the pushing worktree.
+	(cd "$compat_tmp/wt" && unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE && run_compat)
+)
 
 # Helpers (staged_git, pushed_shas, at_sha, darwin_only) from .githooks/lib.
 # shellcheck source=/dev/null
