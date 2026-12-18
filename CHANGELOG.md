@@ -8,10 +8,38 @@ breaking change, and a patch carries only fixes.
 
 ## [Unreleased]
 
+### Compatibility
+
+- Verified harness release moves to dsh `0.3.0-rc.3`, the release the registry
+  serves as `latest`. Mounted and development harness packages follow it,
+  `@deepseek-ai/schemastery` moves to `3.20.1`, `@deepseek-ai/cordis`
+  development dependency moves to `4.2.1`, and the declared range becomes
+  `>=0.3.0-rc.3 <0.4.0-0`.
+
 ### Changed
 
 - Replaced workstation-specific directory paths in golden frame fixtures and
   snapshots with synthetic workspace paths preserving the wrapping boundaries.
+
+### Fixed
+
+- Updated the paid `ptc` dogfood scenario (`tools/dogfood-scenarios.json`) and
+  screen observation helper (`tools/dogfood-observation.mjs`) to verify newly
+  revealed indented `write` and `read` sub-call rows on `ctrl+y` and
+  line-anchored `- write` / `- read` exported rows, instead of the legacy bare
+  `run_code` fallback heading that PTC cards no longer emit once they show the
+  model-authored description.
+
+### Security
+
+- Refreshed the development and `compat/pi-tui` lockfiles to `vite@8.4.2`
+  (`rolldown@1.4.0`) for `GHSA-p4f5-76q4-ffq7` (`CVE-2026-140097`).
+- Replaced the temporary `0.3.0-rc.2` release-age waiver with the exact
+  versions of DeepSeek Harness `0.3.0-rc.3` and its locked dependencies (39
+  packages), with the owner's approval. Remove the waiver on or after
+  `2026-12-23 08:41 UTC`, when the youngest entry
+  (`@deepseek-ai/dsh-cordis-host-runner@0.3.0-rc.3`) clears the seven-day
+  window.
 
 ## [0.18.0] - 2026-12-16
 

@@ -2702,7 +2702,7 @@
         },
         {
           "key": "ctrl+y",
-          "expect": "run_code"
+          "added": ["  write ", "  read "]
         },
         {
           "key": "ctrl+o",
@@ -2714,7 +2714,17 @@
         },
         {
           "file": "answer.md",
-          "contains": "run_code",
+          "contains": "### tool:",
+          "unquoted": true
+        },
+        {
+          "file": "answer.md",
+          "contains": "\n- write ",
+          "unquoted": true
+        },
+        {
+          "file": "answer.md",
+          "contains": "\n- read ",
           "unquoted": true
         },
         {

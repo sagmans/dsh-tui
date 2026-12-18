@@ -30,7 +30,12 @@ import pty from 'node-pty'
 import { ACTION_CATALOG } from '../lib/input/action-catalog.js'
 import { LOCAL_COMMANDS } from '../lib/input/submission.js'
 import { PALETTE_NAMES, TUI_TOKENS } from '../lib/theme-tokens.js'
-import { editorText } from './dogfood-observation.mjs'
+import {
+  framePostconditionLabel,
+  hasFramePostcondition,
+  matchesFramePostconditions,
+  validateScenarioAddedPostconditions,
+} from './dogfood-observation.mjs'
 import { runFreeTransports } from './dogfood-transports.mjs'
 import { saveProfilingEvidence, verifyProfilingEvidence } from './profiling-evidence.mjs'
 import { verifyProfilingFailure, verifyProfilingRetention } from './profiling-retention.mjs'
@@ -59,6 +64,7 @@ if (
   throw new Error('dogfood: appearance inventory drifted')
 for (const scenario of [...SCENARIOS.free, ...SCENARIOS.paid]) {
   if (!/^[a-z][a-z0-9-]*$/u.test(scenario.id)) throw new Error('dogfood: invalid scenario id')
+  validateScenarioAddedPostconditions(scenario)
 }
 for (const feature of INVENTORY.features) {
   for (const source of feature.sources)
@@ -711,21 +717,41 @@ async function run(scenario, reused) {
         () => stop(new Error(`dogfood: ${scenario.id}: timed out waiting for ${label}`)),
         DEADLINE_MS,
       )
+      const evaluate = () => {
+        try {
+          return predicate()
+        } catch (error) {
+          stop(error)
+          return undefined
+        }
+      }
+      const confirmSettled = () => {
+        if (!screen.synchronized) {
+          const settledMatch = evaluate()
+          if (settledMatch === undefined) return
+          if (settledMatch) {
+            stop()
+            return
+          }
+        }
+        check()
+      }
       const check = () => {
         clearTimeout(settle)
         if (decodeFailure) {
           stop(decodeFailure)
           return
         }
-        if (status && !predicate()) {
-          stop(new Error(`dogfood: ${scenario.id}: exited ${status.exitCode} before ${label}`))
-          return
+        if (status) {
+          const matched = evaluate()
+          if (matched === undefined) return
+          if (!matched) {
+            stop(new Error(`dogfood: ${scenario.id}: exited ${status.exitCode} before ${label}`))
+            return
+          }
         }
-        if (generation > after && !screen.synchronized && predicate())
-          settle = setTimeout(() => {
-            if (!screen.synchronized && predicate()) stop()
-            else check()
-          }, FRAME_SETTLE_MS)
+        if (generation > after && !screen.synchronized && evaluate() === true)
+          settle = setTimeout(confirmSettled, FRAME_SETTLE_MS)
       }
       pending = check
       check()
@@ -735,19 +761,13 @@ async function run(scenario, reused) {
       mode: PRIVATE_FILE_MODE,
     })
   let priorScreen
-  const checkStep = (step) => {
-    const text = step.scope === 'editor' ? editorText(screen.text()) : screen.text()
-    if (text === undefined) return false
-    const visible = text.replace(/\s+/gu, ' ')
-    return (
-      (step.expect === undefined || visible.includes(step.expect.replace(/\s+/gu, ' '))) &&
-      (step.absent === undefined || !visible.includes(step.absent.replace(/\s+/gu, ' '))) &&
-      (step.hardwareCursorVisible === undefined ||
-        screen.hardwareCursorVisible() === step.hardwareCursorVisible) &&
-      (!step.changed || screen.text() !== priorScreen) &&
-      (!step.settled || screen.cells.slice(-4).some((row) => row.join('').includes(READY)))
-    )
-  }
+  const checkStep = (step) =>
+    matchesFramePostconditions(step, {
+      screenText: screen.text(),
+      priorScreen,
+      hardwareCursorVisible: () => screen.hardwareCursorVisible(),
+      settled: () => screen.cells.slice(-4).some((row) => row.join('').includes(READY)),
+    })
   let failed
   try {
     if (scenario.startupError) {
@@ -911,13 +931,10 @@ async function run(scenario, reused) {
         }
       }
       if (step.exit) await wait(() => status !== undefined, 'clean exit', before)
-      else if (step.expect !== undefined || step.absent !== undefined || step.changed) {
+      else if (hasFramePostcondition(step)) {
         await wait(
           () => checkStep(step),
-          JSON.stringify(
-            step.expect ??
-              (step.absent === undefined ? 'changed current frame' : `absence of ${step.absent}`),
-          ),
+          framePostconditionLabel(step),
           step.file === undefined && (step.command || step.key || step.type || step.resize)
             ? before
             : -1,
