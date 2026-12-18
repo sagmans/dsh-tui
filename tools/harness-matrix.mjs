@@ -26,7 +26,16 @@ const LOWEST_PRERELEASE = '0'
 // The pre-push hook runs the registry read, so a stalled registry must fail
 // the push in bounded time instead of hanging it.
 const REGISTRY_URL = 'https://registry.npmjs.org/@deepseek-ai%2Fdsh'
-const REGISTRY_TIMEOUT_MS = 15_000
+const REGISTRY_TIMEOUT_MS = 30_000
+
+/** The workspace file that owns the quarantine this check must agree with. */
+const WORKSPACE_FILE = 'pnpm-workspace.yaml'
+
+/** The quarantine setting, in minutes, as pnpm reads it from the workspace file. */
+const RELEASE_AGE_PATTERN = /^minimumReleaseAge:\s*(\d+)\s*$/mu
+
+const ISO_TIMESTAMP_PATTERN = /^\d{4}-\d{2}-\d{2}T/u
+const MS_PER_MINUTE = 60_000
 
 /** Numeric prerelease-aware bounds keep verified RCs inside the declared compatibility range. */
 function compareVersions(left, right) {
@@ -178,9 +187,25 @@ for (const version of compiledVersions) {
 }
 
 /**
- * Reads the harness `latest` dist-tag, or records why it could not. The signal
- * also bounds the body read, so a registry that stalls mid-response still
- * fails the pre-push hook in bounded time.
+ * The end of the release-age window for a publish time, or undefined when the
+ * quarantine or the time cannot be read: callers fail closed because an
+ * unread window must never excuse an unverified release.
+ */
+function releaseAgeEnd(publishedAt) {
+  const age = RELEASE_AGE_PATTERN.exec(readFileSync(join(ROOT, WORKSPACE_FILE), 'utf8'))
+  if (age === null || Number(age[1]) <= 0) return undefined
+  if (typeof publishedAt !== 'string' || !ISO_TIMESTAMP_PATTERN.test(publishedAt)) {
+    return undefined
+  }
+  const published = Date.parse(publishedAt)
+  if (Number.isNaN(published)) return undefined
+  return published + Number(age[1]) * MS_PER_MINUTE
+}
+
+/**
+ * Reads the harness `latest` dist-tag and its publish timestamp, or records why
+ * it could not. The signal also bounds the body read, so a registry that stalls
+ * mid-response still fails the pre-push hook in bounded time.
  */
 async function readRegistryLatest() {
   try {
@@ -189,9 +214,13 @@ async function readRegistryLatest() {
       problems.push(`the registry read failed with HTTP ${response.status}`)
       return undefined
     }
-    const latest = (await response.json())['dist-tags']?.latest
-    if (typeof latest !== 'string') problems.push('the registry answered no latest dist-tag')
-    return typeof latest === 'string' ? latest : undefined
+    const metadata = await response.json()
+    const latest = metadata['dist-tags']?.latest
+    if (typeof latest !== 'string') {
+      problems.push('the registry answered no latest dist-tag')
+      return undefined
+    }
+    return { latest, publishedAt: metadata.time?.[latest] }
   } catch (error) {
     problems.push(
       `the registry read failed: ${error instanceof Error ? error.message : String(error)}`,
@@ -200,15 +229,32 @@ async function readRegistryLatest() {
   }
 }
 
-if (process.argv.includes('--check-registry')) {
-  const latest = await readRegistryLatest()
-  if (latest !== undefined && !releases.includes(latest)) {
-    problems.push(`the harness publishes ${latest} as latest, which is not a verified release`)
-    console.error(
-      'harness-matrix: add it to dsh.compatibility.dshReleases, raise the harness devDependencies and mounted packages, then dogfood; RELEASE.md owns the procedure',
+/** Records a problem unless an unverified latest is still inside release-age quarantine. */
+function checkUnverifiedLatest(latest, publishedAt) {
+  const ageEnd = releaseAgeEnd(publishedAt)
+  if (ageEnd === undefined) {
+    problems.push(`cannot read the release-age window for ${latest}`)
+    return
+  }
+  if (Date.now() < ageEnd) {
+    console.log(
+      `harness-matrix: registry latest ${latest} is not verified; ` +
+        `the bump is due when its release-age window ends at ${new Date(ageEnd).toISOString()}`,
     )
-  } else if (latest !== undefined) {
-    console.log(`harness-matrix: registry latest ${latest} is verified`)
+    return
+  }
+  problems.push(`the harness publishes ${latest} as latest, which is not a verified release`)
+  console.error(
+    'harness-matrix: add it to dsh.compatibility.dshReleases, raise the harness devDependencies and mounted packages, then dogfood; RELEASE.md owns the procedure',
+  )
+}
+
+if (process.argv.includes('--check-registry')) {
+  const registry = await readRegistryLatest()
+  if (registry !== undefined && releases.includes(registry.latest)) {
+    console.log(`harness-matrix: registry latest ${registry.latest} is verified`)
+  } else if (registry !== undefined) {
+    checkUnverifiedLatest(registry.latest, registry.publishedAt)
   }
 }
 
