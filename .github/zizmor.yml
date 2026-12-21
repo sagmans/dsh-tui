@@ -7,7 +7,7 @@ rules:
   # with scripts disabled, and the next step checks registry signatures.
   adhoc-packages:
     ignore:
-      - release.yml:65
+      - release.yml:63
   # A tag or branch can be moved to new code after review; only a full commit
   # SHA pins what runs.
   unpinned-uses:

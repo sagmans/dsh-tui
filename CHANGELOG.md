@@ -40,6 +40,10 @@ breaking change, and a patch carries only fixes.
   `2026-12-23 08:41 UTC`, when the youngest entry
   (`@deepseek-ai/dsh-cordis-host-runner@0.3.0-rc.3`) clears the seven-day
   window.
+- Both `mise.toml` and the tag release workflow move to Node `24.24.0`
+  (with `release.yml` reading `node-version-file: mise.toml`) for the
+  December 2026 Node.js security fixes (including `CVE-2026-143941`,
+  `CVE-2026-143942`, `CVE-2026-143943`, and `CVE-2026-143948`).
 
 ## [0.18.0] - 2026-12-16
 
