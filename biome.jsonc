@@ -58,6 +58,7 @@
         "tools/dogfood.mjs",
         "tools/pty-drive.mjs",
         "tools/pty-screen.mjs",
+        "tools/terminal-behavior-phases.mjs",
         "tools/terminal-behavior.mjs"
       ],
       "linter": { "rules": { "suspicious": { "noControlCharactersInRegex": "off" } } }

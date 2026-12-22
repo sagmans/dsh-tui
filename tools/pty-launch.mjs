@@ -52,8 +52,8 @@ export function barePaneEnv(base = process.env) {
   )
 }
 
-/** Keep test writes away from the live home, including symlinked and parent paths. */
-export function preparePtyLaunch({ home, launcher = '', env = barePaneEnv() }) {
+/** Verify scratch home resolves outside user/live homes and contains no unsafe links. */
+function assertIsolatedScratchHome(home) {
   if (!home) throw new Error('pty-drive: --home must name an existing isolated directory')
   let selectedHome
   try {
@@ -75,7 +75,11 @@ export function preparePtyLaunch({ home, launcher = '', env = barePaneEnv() }) {
   const unsafe = problems(selectedHome, liveHome)
   if (unsafe.length > 0)
     throw new Error(`pty-drive: --home has unsafe symlink or hardlink: ${unsafe[0]}`)
+  return { selectedHome, liveHome }
+}
 
+/** Probe launcher version in a throwaway home and confirm it matches a manifest-listed release. */
+function verifyLauncherVersion(selectedHome, liveHome, launcher, env) {
   const command = launcher === '' ? 'dsh' : process.execPath
   const argsPrefix = launcher === '' ? [] : [launcher]
   // A version probe can initialize settings, so it gets its own disposable home.
@@ -108,5 +112,12 @@ export function preparePtyLaunch({ home, launcher = '', env = barePaneEnv() }) {
         version,
     )
   }
+  return { command, argsPrefix }
+}
+
+/** Keep test writes away from the live home, including symlinked and parent paths. */
+export function preparePtyLaunch({ home, launcher = '', env = barePaneEnv() }) {
+  const { selectedHome, liveHome } = assertIsolatedScratchHome(home)
+  const { command, argsPrefix } = verifyLauncherVersion(selectedHome, liveHome, launcher, env)
   return { home: selectedHome, cwd: PROJECT_ROOT, command, argsPrefix }
 }

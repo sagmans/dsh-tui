@@ -115,6 +115,122 @@ export function verifyProfilingFailure(folder, error, expected) {
   assert.deepEqual(readFileSync(join(directory, names[FIRST_REPORT])), contents, CHANGED_RECEIPT)
 }
 
+/** Build serialized profiling fixture bytes for one malformed, schema, or privacy case. */
+function buildRetentionPayload(seed, scenario) {
+  if (scenario.malformed) return MALFORMED_BYTES
+  const report = structuredClone(seed)
+  if (scenario.invalidTiming) report.timing.shutdownMs = INVALID_NUMBER
+  if (scenario.invalidSchema) report.schemaVersion = INVALID_NUMBER
+  if (scenario.privateContent) report.privateMarker = PRIVATE_CONTENT
+  if (scenario.duplicateStatus) {
+    const phase = report.phases.find(
+      (row) => row.name === DISPOSAL.name && row.category === DISPOSAL.category,
+    )
+    assert.ok(phase)
+    report.phases.push({
+      ...phase,
+      status: scenario.duplicateStatus,
+      ...(scenario.duplicateStatus === INCOMPLETE ? { endMs: null, durationMs: null } : {}),
+    })
+  }
+  // Noncanonical whitespace exposes accidental JSON normalization during failure capture.
+  return Buffer.from(JSON.stringify(report) + EXTRA_WHITESPACE)
+}
+
+/** Verify one rejected receipt scenario preserves exact private bytes after scratch-home deletion. */
+function verifyRetentionCase(allocation, seed, name, terminal, scenario) {
+  const evidence = join(allocation, scenario.name)
+  const home = join(evidence, HOME_DIRECTORY)
+  const directory = join(home, ...REPORT_PARTS)
+  mkdirSync(directory, { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
+  const contents = buildRetentionPayload(seed, scenario)
+  const names = scenario.duplicate ? [name, DUPLICATE_PREFIX + name] : [name]
+  for (const filename of names)
+    writeFileSync(join(directory, filename), contents, { mode: PRIVATE_FILE_MODE })
+  const raw = terminal.replace(REPORT_PATH, REPORT_PREFIX + join(directory, name))
+  let rejection
+  try {
+    verifyProfilingEvidence(home, scenario.expected ?? {}, raw, EXIT_SUCCESS, (bytes, filename) =>
+      saveProfilingEvidence(evidence, bytes, filename),
+    )
+  } catch (error) {
+    rejection = error
+  } finally {
+    rmSync(home, { recursive: true })
+  }
+  assert.match(rejection?.message ?? '', scenario.error)
+  assert.equal(existsSync(home), false)
+  const latest = join(evidence, LATEST_REPORT)
+  assert.ok(existsSync(latest), MISSING_RECEIPT)
+  assert.deepEqual(readFileSync(latest), contents, CHANGED_RECEIPT)
+  assert.equal(lstatSync(latest).mode & MODE_MASK, PRIVATE_FILE_MODE)
+  const retained = join(evidence, REPORT_DIRECTORY)
+  assert.equal(lstatSync(retained).mode & MODE_MASK, PRIVATE_DIRECTORY_MODE)
+  for (const filename of names) {
+    const file = join(retained, filename)
+    assert.deepEqual(readFileSync(file), contents, CHANGED_RECEIPT)
+    assert.equal(lstatSync(file).mode & MODE_MASK, PRIVATE_FILE_MODE)
+  }
+}
+
+/** Populate an unsafe link, permission, or filename target for retention refusal testing. */
+function stageUnsafeRetentionTarget(kind, secret, unsafe, latest, directory, home) {
+  if (kind === SOURCE_LINK) symlinkSync(secret, unsafe)
+  if (kind === SOURCE_HARDLINK) linkSync(secret, unsafe)
+  if (kind === SOURCE_PUBLIC) writeFileSync(unsafe, SENTINEL, { mode: PUBLIC_FILE_MODE })
+  if (kind === SOURCE_DIRECTORY) mkdirSync(unsafe, { mode: PRIVATE_DIRECTORY_MODE })
+  if (kind === SOURCE_NAME)
+    writeFileSync(join(directory, INVALID_FILENAME), SENTINEL, { mode: PRIVATE_FILE_MODE })
+  if (kind === SOURCE_PARENT) {
+    rmSync(join(home, REPORT_PARTS[FIRST_REPORT]), { recursive: true })
+    symlinkSync(dirnameOrEvidence(secret), join(home, REPORT_PARTS[FIRST_REPORT]))
+  }
+  if (kind === OUTPUT_LINK) symlinkSync(secret, latest)
+  if (kind === OUTPUT_HARDLINK) linkSync(secret, latest)
+  if (kind === OUTPUT_PUBLIC) writeFileSync(latest, SENTINEL, { mode: PUBLIC_FILE_MODE })
+}
+
+function dirnameOrEvidence(secretPath) {
+  return join(secretPath, '..')
+}
+
+/** Verify an unsafe link or public file is rejected without overwriting or leaking sentinels. */
+function verifyUnsafeRetentionCase(allocation, original, name, terminal, kind) {
+  const evidence = join(allocation, kind)
+  const home = join(evidence, HOME_DIRECTORY)
+  const directory = join(home, ...REPORT_PARTS)
+  mkdirSync(directory, { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
+  const secret = join(evidence, SENTINEL_FILE)
+  writeFileSync(secret, SENTINEL, { mode: PRIVATE_FILE_MODE })
+  writeFileSync(join(directory, name), original, { mode: PRIVATE_FILE_MODE })
+  const unsafe = join(directory, DUPLICATE_PREFIX + name)
+  const latest = join(evidence, LATEST_REPORT)
+  stageUnsafeRetentionTarget(kind, secret, unsafe, latest, directory, home)
+  let rejection
+  try {
+    const raw = terminal.replace(REPORT_PATH, REPORT_PREFIX + join(directory, name))
+    verifyProfilingEvidence(home, {}, raw, EXIT_SUCCESS, (bytes, filename) =>
+      saveProfilingEvidence(evidence, bytes, filename),
+    )
+  } catch (error) {
+    rejection = error
+  } finally {
+    rmSync(home, { recursive: true })
+  }
+  assert.match(rejection?.message ?? '', UNSAFE_ERROR)
+  assert.deepEqual(readFileSync(secret), SENTINEL)
+  assert.equal(existsSync(home), false)
+  if (kind === SOURCE_PARENT) {
+    assert.equal(existsSync(latest), false)
+    return
+  }
+  const retained = join(evidence, REPORT_DIRECTORY)
+  assert.deepEqual(readdirSync(retained), [name])
+  assert.deepEqual(readFileSync(join(retained, name)), original)
+  const outputUnsafe = [OUTPUT_LINK, OUTPUT_HARDLINK, OUTPUT_PUBLIC].includes(kind)
+  assert.deepEqual(readFileSync(latest), outputUnsafe ? SENTINEL : original)
+}
+
 /** The seed comes from this gate's actual TUI process, so receipt generation and retention share one proof. */
 export function verifyProfilingRetention(folder) {
   const original = readFileSync(join(folder, LATEST_REPORT))
@@ -123,103 +239,7 @@ export function verifyProfilingRetention(folder) {
   const terminal = readFileSync(join(folder, TERMINAL_ARTIFACT), ENCODING)
   const allocation = join(folder, RETENTION_DIRECTORY)
   mkdirSync(allocation, { mode: PRIVATE_DIRECTORY_MODE })
-  for (const scenario of CASES) {
-    const evidence = join(allocation, scenario.name)
-    const home = join(evidence, HOME_DIRECTORY)
-    const directory = join(home, ...REPORT_PARTS)
-    mkdirSync(directory, { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
-    const report = structuredClone(seed)
-    if (scenario.invalidTiming) report.timing.shutdownMs = INVALID_NUMBER
-    if (scenario.invalidSchema) report.schemaVersion = INVALID_NUMBER
-    if (scenario.privateContent) report.privateMarker = PRIVATE_CONTENT
-    if (scenario.duplicateStatus) {
-      const phase = report.phases.find(
-        (row) => row.name === DISPOSAL.name && row.category === DISPOSAL.category,
-      )
-      assert.ok(phase)
-      report.phases.push({
-        ...phase,
-        status: scenario.duplicateStatus,
-        ...(scenario.duplicateStatus === INCOMPLETE ? { endMs: null, durationMs: null } : {}),
-      })
-    }
-    // Noncanonical whitespace exposes accidental JSON normalization during failure capture.
-    const contents = scenario.malformed
-      ? MALFORMED_BYTES
-      : Buffer.from(JSON.stringify(report) + EXTRA_WHITESPACE)
-    const names = scenario.duplicate ? [name, DUPLICATE_PREFIX + name] : [name]
-    for (const filename of names)
-      writeFileSync(join(directory, filename), contents, { mode: PRIVATE_FILE_MODE })
-    const raw = terminal.replace(REPORT_PATH, REPORT_PREFIX + join(directory, name))
-    let rejection
-    try {
-      verifyProfilingEvidence(home, scenario.expected ?? {}, raw, EXIT_SUCCESS, (bytes, filename) =>
-        saveProfilingEvidence(evidence, bytes, filename),
-      )
-    } catch (error) {
-      rejection = error
-    } finally {
-      rmSync(home, { recursive: true })
-    }
-    assert.match(rejection?.message ?? '', scenario.error)
-    assert.equal(existsSync(home), false)
-    const latest = join(evidence, LATEST_REPORT)
-    assert.ok(existsSync(latest), MISSING_RECEIPT)
-    assert.deepEqual(readFileSync(latest), contents, CHANGED_RECEIPT)
-    assert.equal(lstatSync(latest).mode & MODE_MASK, PRIVATE_FILE_MODE)
-    const retained = join(evidence, REPORT_DIRECTORY)
-    assert.equal(lstatSync(retained).mode & MODE_MASK, PRIVATE_DIRECTORY_MODE)
-    for (const filename of names) {
-      const file = join(retained, filename)
-      assert.deepEqual(readFileSync(file), contents, CHANGED_RECEIPT)
-      assert.equal(lstatSync(file).mode & MODE_MASK, PRIVATE_FILE_MODE)
-    }
-  }
-  for (const kind of UNSAFE_CASES) {
-    const evidence = join(allocation, kind)
-    const home = join(evidence, HOME_DIRECTORY)
-    const directory = join(home, ...REPORT_PARTS)
-    mkdirSync(directory, { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
-    const secret = join(evidence, SENTINEL_FILE)
-    writeFileSync(secret, SENTINEL, { mode: PRIVATE_FILE_MODE })
-    writeFileSync(join(directory, name), original, { mode: PRIVATE_FILE_MODE })
-    const unsafe = join(directory, DUPLICATE_PREFIX + name)
-    const latest = join(evidence, LATEST_REPORT)
-    if (kind === SOURCE_LINK) symlinkSync(secret, unsafe)
-    if (kind === SOURCE_HARDLINK) linkSync(secret, unsafe)
-    if (kind === SOURCE_PUBLIC) writeFileSync(unsafe, SENTINEL, { mode: PUBLIC_FILE_MODE })
-    if (kind === SOURCE_DIRECTORY) mkdirSync(unsafe, { mode: PRIVATE_DIRECTORY_MODE })
-    if (kind === SOURCE_NAME)
-      writeFileSync(join(directory, INVALID_FILENAME), SENTINEL, { mode: PRIVATE_FILE_MODE })
-    if (kind === SOURCE_PARENT) {
-      rmSync(join(home, REPORT_PARTS[FIRST_REPORT]), { recursive: true })
-      symlinkSync(evidence, join(home, REPORT_PARTS[FIRST_REPORT]))
-    }
-    if (kind === OUTPUT_LINK) symlinkSync(secret, latest)
-    if (kind === OUTPUT_HARDLINK) linkSync(secret, latest)
-    if (kind === OUTPUT_PUBLIC) writeFileSync(latest, SENTINEL, { mode: PUBLIC_FILE_MODE })
-    let rejection
-    try {
-      const raw = terminal.replace(REPORT_PATH, REPORT_PREFIX + join(directory, name))
-      verifyProfilingEvidence(home, {}, raw, EXIT_SUCCESS, (bytes, filename) =>
-        saveProfilingEvidence(evidence, bytes, filename),
-      )
-    } catch (error) {
-      rejection = error
-    } finally {
-      rmSync(home, { recursive: true })
-    }
-    assert.match(rejection?.message ?? '', UNSAFE_ERROR)
-    assert.deepEqual(readFileSync(secret), SENTINEL)
-    assert.equal(existsSync(home), false)
-    if (kind === SOURCE_PARENT) {
-      assert.equal(existsSync(latest), false)
-      continue
-    }
-    const retained = join(evidence, REPORT_DIRECTORY)
-    assert.deepEqual(readdirSync(retained), [name])
-    assert.deepEqual(readFileSync(join(retained, name)), original)
-    const outputUnsafe = [OUTPUT_LINK, OUTPUT_HARDLINK, OUTPUT_PUBLIC].includes(kind)
-    assert.deepEqual(readFileSync(latest), outputUnsafe ? SENTINEL : original)
-  }
+  for (const scenario of CASES) verifyRetentionCase(allocation, seed, name, terminal, scenario)
+  for (const kind of UNSAFE_CASES)
+    verifyUnsafeRetentionCase(allocation, original, name, terminal, kind)
 }

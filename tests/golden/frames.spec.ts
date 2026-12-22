@@ -6,19 +6,21 @@
 import { describe, expect, it } from 'vitest'
 import {
   busyDock,
-  dispatchedFrame,
   elapsedStatus,
-  fixture,
   gateCard,
-  markdownMessages,
-  mermaidFixture,
   modelPickerCard,
   parkedStatus,
   pickerCard,
   queued,
-  runningFrame,
   stashPickerCard,
   WIDTHS,
+} from './fixtures/frame-support.ts'
+import {
+  dispatchedFrame,
+  fixture,
+  markdownMessages,
+  mermaidFixture,
+  runningFrame,
 } from './fixtures/frames.ts'
 
 describe('golden frames', () => {

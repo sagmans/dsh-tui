@@ -7,16 +7,8 @@
 import { describe, expect, it } from 'vitest'
 import { createTheme } from '@/theme.ts'
 import { cursorFrames } from './fixtures/cursor.ts'
-import {
-  busyDock,
-  fixture,
-  markdownMessages,
-  mermaidFixture,
-  parkedStatus,
-  queued,
-  terminalTextFrame,
-  WIDTHS,
-} from './fixtures/frames.ts'
+import { busyDock, parkedStatus, queued, WIDTHS } from './fixtures/frame-support.ts'
+import { fixture, markdownMessages, mermaidFixture, terminalTextFrame } from './fixtures/frames.ts'
 
 describe('terminal text', () => {
   it('preserves software cursor cells through Unicode, ghosts, masking, and focus', () => {

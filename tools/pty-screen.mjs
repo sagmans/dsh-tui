@@ -98,82 +98,99 @@ export class PtyScreen {
     else this.y = Math.min(this.y + 1, this.rows - 1)
   }
 
+  /** Consume one leading ESC sequence when complete, returning false to await more bytes. */
+  consumeEscape() {
+    if (this.pending.length < 2) return false
+    const next = this.pending[1]
+    if (next === '[') {
+      const match = CSI.exec(this.pending)
+      if (match === null) return false
+      this.sequence(match[1], match[3])
+      this.pending = this.pending.slice(match[0].length)
+      return true
+    }
+    if (CONTROL_STRING.has(next)) {
+      const end = this.pending.indexOf(`${ESC}\\`, 2)
+      const bell = next === ']' ? this.pending.indexOf('\x07', 2) : -1
+      if (end < 0 && bell < 0) return false
+      const useBell = bell >= 0 && (end < 0 || bell < end)
+      this.pending = this.pending.slice(useBell ? bell + 1 : end + 2)
+      return true
+    }
+    if (next === '(' || next === ')') {
+      if (this.pending.length < 3) return false
+      this.pending = this.pending.slice(3)
+      return true
+    }
+    this.handleSimpleEscape(next)
+    this.pending = this.pending.slice(2)
+    return true
+  }
+
+  /** Apply single-character ESC cursor/scroll actions or reject unknown cell-mutating escapes. */
+  handleSimpleEscape(next) {
+    if (next === '7') this.saved = [this.x, this.y, this.inverse]
+    else if (next === '8') [this.x, this.y, this.inverse] = this.saved
+    else if (next === 'D') this.lineFeed()
+    else if (next === 'M') {
+      if (this.y === this.top) this.scroll(-1)
+      else this.y = Math.max(0, this.y - 1)
+    } else if (next === 'E') {
+      this.x = 0
+      this.lineFeed()
+    } else if (!['=', '>', 'N', 'O', '\\'].includes(next)) {
+      throw new Error(`dogfood: unsupported cell-affecting ESC ${JSON.stringify(next)}`)
+    }
+  }
+
+  /** Write one non-escape character or apply single-byte C0 movement controls. */
+  writeCharacter(char) {
+    if (char === '\r') {
+      this.x = 0
+      return
+    }
+    if (char === '\n') {
+      this.lineFeed()
+      return
+    }
+    if (char === '\b') {
+      this.x = Math.max(0, this.x - 1)
+      return
+    }
+    if (char === '\t') {
+      this.x = Math.min(this.cols - 1, (Math.floor(this.x / TAB_WIDTH) + 1) * TAB_WIDTH)
+      return
+    }
+    if (char < ' ') return
+    const width = visibleWidth(char)
+    if (width === 0) {
+      if (this.x > 0) this.cells[this.y][this.x - 1] += char
+      return
+    }
+    if (this.x + width > this.cols) {
+      this.x = 0
+      this.lineFeed()
+    }
+    this.cells[this.y][this.x] = char
+    this.inverseCells[this.y][this.x] = this.inverse
+    for (let i = 1; i < width && this.x + i < this.cols; i++) {
+      this.cells[this.y][this.x + i] = ''
+      this.inverseCells[this.y][this.x + i] = this.inverse
+    }
+    this.x += width
+  }
+
   /** PTY chunk boundaries can split both controls and graphemes. */
   write(chunk) {
     this.pending += chunk
     while (this.pending !== '') {
       if (this.pending[0] === ESC) {
-        if (this.pending.length < 2) return
-        const next = this.pending[1]
-        if (next === '[') {
-          const match = CSI.exec(this.pending)
-          if (match === null) return
-          this.sequence(match[1], match[3])
-          this.pending = this.pending.slice(match[0].length)
-          continue
-        }
-        if (CONTROL_STRING.has(next)) {
-          const end = this.pending.indexOf(`${ESC}\\`, 2)
-          const bell = next === ']' ? this.pending.indexOf('\x07', 2) : -1
-          if (end < 0 && bell < 0) return
-          const useBell = bell >= 0 && (end < 0 || bell < end)
-          this.pending = this.pending.slice(useBell ? bell + 1 : end + 2)
-          continue
-        }
-        if (next === '(' || next === ')') {
-          if (this.pending.length < 3) return
-          this.pending = this.pending.slice(3)
-          continue
-        }
-        if (next === '7') this.saved = [this.x, this.y, this.inverse]
-        else if (next === '8') [this.x, this.y, this.inverse] = this.saved
-        else if (next === 'D') this.lineFeed()
-        else if (next === 'M') {
-          if (this.y === this.top) this.scroll(-1)
-          else this.y = Math.max(0, this.y - 1)
-        } else if (next === 'E') {
-          this.x = 0
-          this.lineFeed()
-        } else if (!['=', '>', 'N', 'O', '\\'].includes(next))
-          throw new Error(`dogfood: unsupported cell-affecting ESC ${JSON.stringify(next)}`)
-        this.pending = this.pending.slice(2)
+        if (!this.consumeEscape()) return
         continue
       }
       const char = String.fromCodePoint(this.pending.codePointAt(0))
       this.pending = this.pending.slice(char.length)
-      if (char === '\r') {
-        this.x = 0
-        continue
-      }
-      if (char === '\n') {
-        this.lineFeed()
-        continue
-      }
-      if (char === '\b') {
-        this.x = Math.max(0, this.x - 1)
-        continue
-      }
-      if (char === '\t') {
-        this.x = Math.min(this.cols - 1, (Math.floor(this.x / TAB_WIDTH) + 1) * TAB_WIDTH)
-        continue
-      }
-      if (char < ' ') continue
-      const width = visibleWidth(char)
-      if (width === 0) {
-        if (this.x > 0) this.cells[this.y][this.x - 1] += char
-        continue
-      }
-      if (this.x + width > this.cols) {
-        this.x = 0
-        this.lineFeed()
-      }
-      this.cells[this.y][this.x] = char
-      this.inverseCells[this.y][this.x] = this.inverse
-      for (let i = 1; i < width && this.x + i < this.cols; i++) {
-        this.cells[this.y][this.x + i] = ''
-        this.inverseCells[this.y][this.x + i] = this.inverse
-      }
-      this.x += width
+      this.writeCharacter(char)
     }
   }
 
@@ -194,6 +211,143 @@ export class PtyScreen {
     }
   }
 
+  /** Handle DEC private modes including synchronized output, cursor visibility, and alternate buffer. */
+  handlePrivateMode(values, final) {
+    if (values.includes(2026) && (final === 'h' || final === 'l')) this.synchronized = final === 'h'
+    if (values.includes(CURSOR_VISIBLE_MODE) && (final === 'h' || final === 'l'))
+      this.cursorVisible = final === 'h'
+    if (values.includes(1049) && final === 'h' && !this.main) {
+      this.main = {
+        cells: this.cells,
+        inverseCells: this.inverseCells,
+        inverse: this.inverse,
+        x: this.x,
+        y: this.y,
+      }
+      this.mutateCells((cells, blank) => {
+        const cleared = cells.map(() => Array(this.cols).fill(blank))
+        if (cells === this.cells) this.cells = cleared
+        else this.inverseCells = cleared
+      })
+      this.x = 0
+      this.y = 0
+    } else if (values.includes(1049) && final === 'l' && this.main) {
+      this.cells = this.main.cells
+      this.inverseCells = this.main.inverseCells
+      this.inverse = this.main.inverse
+      this.x = this.main.x
+      this.y = this.main.y
+      this.main = undefined
+    }
+  }
+
+  /** Apply erase, insert, and delete cell mutations uniformly across text and inverse matrices. */
+  applyCellEdit(final, values, first) {
+    this.mutateCells((cells, value) => {
+      const blank = () => Array(this.cols).fill(value)
+      if (final === 'J') this.eraseDisplay(cells, value, values[0], blank)
+      else if (final === 'K')
+        cells[this.y].fill(
+          value,
+          values[0] === 1 || values[0] === 2 ? 0 : this.x,
+          values[0] === 1 ? this.x + 1 : this.cols,
+        )
+      else if (final === 'X') cells[this.y].fill(value, this.x, Math.min(this.cols, this.x + first))
+      else if (final === 'P') {
+        cells[this.y].splice(this.x, first)
+        while (cells[this.y].length < this.cols) cells[this.y].push(value)
+      } else if (final === '@') {
+        cells[this.y].splice(this.x, 0, ...Array(first).fill(value))
+        cells[this.y].length = this.cols
+      } else if (final === 'L') {
+        cells.splice(this.y, 0, ...Array.from({ length: first }, blank))
+        cells.length = this.rows
+      } else if (final === 'M') {
+        cells.splice(this.y, Math.min(first, this.rows - this.y))
+        while (cells.length < this.rows) cells.push(blank())
+      }
+    })
+  }
+
+  /** Clear below, above, or all screen rows for CSI J. */
+  eraseDisplay(cells, value, mode, blank) {
+    if (mode === 2 || mode === 3) {
+      for (let y = 0; y < this.rows; y++) cells[y] = blank()
+    } else if (mode === 1) {
+      for (let y = 0; y < this.y; y++) cells[y] = blank()
+      cells[this.y].fill(value, 0, this.x + 1)
+    } else {
+      cells[this.y].fill(value, this.x)
+      for (let y = this.y + 1; y < this.rows; y++) cells[y] = blank()
+    }
+  }
+
+  /** Dispatch non-cell-editing cursor and region CSI commands. */
+  applyCursorOrMode(final, raw, values, first) {
+    const simple = {
+      A: () => {
+        this.y = Math.max(0, this.y - first)
+      },
+      B: () => {
+        this.y = Math.min(this.rows - 1, this.y + first)
+      },
+      C: () => {
+        this.x = Math.min(this.cols - 1, this.x + first)
+      },
+      D: () => {
+        this.x = Math.max(0, this.x - first)
+      },
+      E: () => {
+        this.x = 0
+        this.y = Math.min(this.rows - 1, this.y + first)
+      },
+      F: () => {
+        this.x = 0
+        this.y = Math.max(0, this.y - first)
+      },
+      G: () => {
+        this.x = Math.min(this.cols - 1, first - 1)
+      },
+      '`': () => {
+        this.x = Math.min(this.cols - 1, first - 1)
+      },
+      d: () => {
+        this.y = Math.min(this.rows - 1, first - 1)
+      },
+      H: () => {
+        this.y = Math.min(this.rows - 1, first - 1)
+        this.x = Math.min(this.cols - 1, (values[1] || 1) - 1)
+      },
+      f: () => {
+        this.y = Math.min(this.rows - 1, first - 1)
+        this.x = Math.min(this.cols - 1, (values[1] || 1) - 1)
+      },
+      S: () => this.scroll(first),
+      T: () => this.scroll(-first),
+      r: () => {
+        this.top = first - 1
+        this.bottom = Math.min(this.rows - 1, (values[1] || this.rows) - 1)
+        this.x = 0
+        this.y = 0
+      },
+      s: () => {
+        this.saved = [this.x, this.y, this.inverse]
+      },
+      u: () => {
+        ;[this.x, this.y, this.inverse] = this.saved
+      },
+      m: () => this.rendition(raw),
+    }
+    const handler = simple[final]
+    if (handler !== undefined) {
+      handler()
+      return
+    }
+    // Negotiation is accepted without claiming emulator-dependent visual behavior.
+    if (['h', 'l', 'n', 'c', 'q', 't'].includes(final)) return
+    throw new Error(`dogfood: unsupported cell-affecting CSI ${JSON.stringify(raw + final)}`)
+  }
+
   sequence(raw, final) {
     const privateMode = /^[?><=]/u.test(raw)
     const values = raw
@@ -202,149 +356,10 @@ export class PtyScreen {
       .map((value) => Number.parseInt(value, 10) || 0)
     const first = values[0] || 1
     if (privateMode) {
-      if (values.includes(2026) && (final === 'h' || final === 'l'))
-        this.synchronized = final === 'h'
-      if (values.includes(CURSOR_VISIBLE_MODE) && (final === 'h' || final === 'l'))
-        this.cursorVisible = final === 'h'
-      if (values.includes(1049) && final === 'h' && !this.main) {
-        this.main = {
-          cells: this.cells,
-          inverseCells: this.inverseCells,
-          inverse: this.inverse,
-          x: this.x,
-          y: this.y,
-        }
-        this.mutateCells((cells, blank) => {
-          const cleared = cells.map(() => Array(this.cols).fill(blank))
-          if (cells === this.cells) this.cells = cleared
-          else this.inverseCells = cleared
-        })
-        this.x = 0
-        this.y = 0
-      } else if (values.includes(1049) && final === 'l' && this.main) {
-        this.cells = this.main.cells
-        this.inverseCells = this.main.inverseCells
-        this.inverse = this.main.inverse
-        this.x = this.main.x
-        this.y = this.main.y
-        this.main = undefined
-      }
+      this.handlePrivateMode(values, final)
       return
     }
-    switch (final) {
-      case 'A':
-        this.y = Math.max(0, this.y - first)
-        break
-      case 'B':
-        this.y = Math.min(this.rows - 1, this.y + first)
-        break
-      case 'C':
-        this.x = Math.min(this.cols - 1, this.x + first)
-        break
-      case 'D':
-        this.x = Math.max(0, this.x - first)
-        break
-      case 'E':
-        this.x = 0
-        this.y = Math.min(this.rows - 1, this.y + first)
-        break
-      case 'F':
-        this.x = 0
-        this.y = Math.max(0, this.y - first)
-        break
-      case 'G':
-      case '`':
-        this.x = Math.min(this.cols - 1, first - 1)
-        break
-      case 'd':
-        this.y = Math.min(this.rows - 1, first - 1)
-        break
-      case 'H':
-      case 'f':
-        this.y = Math.min(this.rows - 1, first - 1)
-        this.x = Math.min(this.cols - 1, (values[1] || 1) - 1)
-        break
-      case 'J':
-      case 'K':
-      case 'X':
-      case 'P':
-      case '@':
-      case 'L':
-      case 'M':
-        this.mutateCells((cells, value) => {
-          const blank = () => Array(this.cols).fill(value)
-          switch (final) {
-            case 'J':
-              if (values[0] === 2 || values[0] === 3) {
-                for (let y = 0; y < this.rows; y++) cells[y] = blank()
-              } else if (values[0] === 1) {
-                for (let y = 0; y < this.y; y++) cells[y] = blank()
-                cells[this.y].fill(value, 0, this.x + 1)
-              } else {
-                cells[this.y].fill(value, this.x)
-                for (let y = this.y + 1; y < this.rows; y++) cells[y] = blank()
-              }
-              break
-            case 'K':
-              cells[this.y].fill(
-                value,
-                values[0] === 1 || values[0] === 2 ? 0 : this.x,
-                values[0] === 1 ? this.x + 1 : this.cols,
-              )
-              break
-            case 'X':
-              cells[this.y].fill(value, this.x, Math.min(this.cols, this.x + first))
-              break
-            case 'P':
-              cells[this.y].splice(this.x, first)
-              while (cells[this.y].length < this.cols) cells[this.y].push(value)
-              break
-            case '@':
-              cells[this.y].splice(this.x, 0, ...Array(first).fill(value))
-              cells[this.y].length = this.cols
-              break
-            case 'L':
-              cells.splice(this.y, 0, ...Array.from({ length: first }, blank))
-              cells.length = this.rows
-              break
-            case 'M':
-              cells.splice(this.y, Math.min(first, this.rows - this.y))
-              while (cells.length < this.rows) cells.push(blank())
-              break
-          }
-        })
-        break
-      case 'S':
-        this.scroll(first)
-        break
-      case 'T':
-        this.scroll(-first)
-        break
-      case 'r':
-        this.top = first - 1
-        this.bottom = Math.min(this.rows - 1, (values[1] || this.rows) - 1)
-        this.x = 0
-        this.y = 0
-        break
-      case 's':
-        this.saved = [this.x, this.y, this.inverse]
-        break
-      case 'u':
-        ;[this.x, this.y, this.inverse] = this.saved
-        break
-      case 'm':
-        this.rendition(raw)
-        break
-      // Negotiation is accepted without claiming emulator-dependent visual behavior.
-      case 'h':
-      case 'l':
-      case 'n':
-      case 'c':
-      case 'q':
-      case 't':
-        break
-      default:
-        throw new Error(`dogfood: unsupported cell-affecting CSI ${JSON.stringify(raw + final)}`)
-    }
+    if ('JKXP@LM'.includes(final)) this.applyCellEdit(final, values, first)
+    else this.applyCursorOrMode(final, raw, values, first)
   }
 }

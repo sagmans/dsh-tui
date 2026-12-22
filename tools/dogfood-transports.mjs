@@ -23,6 +23,60 @@ function collect(result, label) {
   return { ...report, status: 'passed', evidence: path }
 }
 
+/** Run Herdr scenario transport when running inside a Herdr-managed caller pane. */
+function runHerdrTransport({ root, scenario, launcher }) {
+  const runner = join(root, 'tools/dogfood-herdr.mjs')
+  const list = spawnSync(process.execPath, [runner, '--list'], {
+    encoding: 'utf8',
+    timeout: DEADLINE_MS,
+    maxBuffer: MAX_OUTPUT_BYTES,
+  })
+  if (list.error || list.status !== 0) throw new Error('dogfood: Herdr scenario discovery failed')
+  if (scenario !== undefined && !list.stdout.trim().split('\n').includes(scenario)) {
+    return {
+      status: 'not-selected-on-herdr',
+      reason: 'Selected scenario belongs to the portable transport.',
+    }
+  }
+  const args = [runner]
+  if (scenario !== undefined) args.push('--scenario', scenario)
+  if (launcher !== undefined) args.push('--launcher', launcher)
+  return collect(
+    spawnSync(process.execPath, args, {
+      encoding: 'utf8',
+      timeout: DEADLINE_MS,
+      maxBuffer: MAX_OUTPUT_BYTES,
+    }),
+    'Herdr',
+  )
+}
+
+/** Run tmux scenario transport when an installed tmux binary is available. */
+function runTmuxTransport({ root, scenario, launcher }) {
+  const probe = spawnSync('tmux', ['-V'], { encoding: 'utf8', timeout: PROBE_DEADLINE_MS })
+  if (probe.error?.code === 'ENOENT') {
+    return { status: 'environment-not-run', reason: 'Requires an installed tmux CLI.' }
+  }
+  if (probe.error || probe.status !== 0)
+    throw new Error('dogfood: installed tmux version probe failed')
+  if (scenario !== undefined && scenario !== TMUX_SCENARIO) {
+    return {
+      status: 'not-selected-on-tmux',
+      reason: 'Selected scenario belongs to the portable transport.',
+    }
+  }
+  const args = [join(root, 'tools/dogfood-tmux.mjs')]
+  if (launcher !== undefined) args.push('--launcher', launcher)
+  return collect(
+    spawnSync(process.execPath, args, {
+      encoding: 'utf8',
+      timeout: DEADLINE_MS,
+      maxBuffer: MAX_OUTPUT_BYTES,
+    }),
+    'tmux',
+  )
+}
+
 /** Only free, available supplements run automatically; selected cases and paid authorization keep their existing bounds. */
 export function runFreeTransports({ root, paid, portableFailed, scenario, launcher }) {
   const reports = {
@@ -42,61 +96,17 @@ export function runFreeTransports({ root, paid, portableFailed, scenario, launch
   }
   if (process.env.HERDR_ENV === ENABLED) {
     try {
-      const runner = join(root, 'tools/dogfood-herdr.mjs')
-      const list = spawnSync(process.execPath, [runner, '--list'], {
-        encoding: 'utf8',
-        timeout: DEADLINE_MS,
-        maxBuffer: MAX_OUTPUT_BYTES,
-      })
-      if (list.error || list.status !== 0)
-        throw new Error('dogfood: Herdr scenario discovery failed')
-      if (scenario === undefined || list.stdout.trim().split('\n').includes(scenario)) {
-        const args = [runner]
-        if (scenario !== undefined) args.push('--scenario', scenario)
-        if (launcher !== undefined) args.push('--launcher', launcher)
-        reports.herdr = collect(
-          spawnSync(process.execPath, args, {
-            encoding: 'utf8',
-            timeout: DEADLINE_MS,
-            maxBuffer: MAX_OUTPUT_BYTES,
-          }),
-          'Herdr',
-        )
-      } else
-        reports.herdr = {
-          status: 'not-selected-on-herdr',
-          reason: 'Selected scenario belongs to the portable transport.',
-        }
+      reports.herdr = runHerdrTransport({ root, scenario, launcher })
     } catch (error) {
       reports.herdr = { status: 'failed', error: error.message }
       process.exitCode = 1
     }
   }
-  const probe = spawnSync('tmux', ['-V'], { encoding: 'utf8', timeout: PROBE_DEADLINE_MS })
-  if (probe.error?.code !== 'ENOENT') {
-    try {
-      if (probe.error || probe.status !== 0)
-        throw new Error('dogfood: installed tmux version probe failed')
-      if (scenario === undefined || scenario === TMUX_SCENARIO) {
-        const args = [join(root, 'tools/dogfood-tmux.mjs')]
-        if (launcher !== undefined) args.push('--launcher', launcher)
-        reports.tmux = collect(
-          spawnSync(process.execPath, args, {
-            encoding: 'utf8',
-            timeout: DEADLINE_MS,
-            maxBuffer: MAX_OUTPUT_BYTES,
-          }),
-          'tmux',
-        )
-      } else
-        reports.tmux = {
-          status: 'not-selected-on-tmux',
-          reason: 'Selected scenario belongs to the portable transport.',
-        }
-    } catch (error) {
-      reports.tmux = { status: 'failed', error: error.message }
-      process.exitCode = 1
-    }
+  try {
+    reports.tmux = runTmuxTransport({ root, scenario, launcher })
+  } catch (error) {
+    reports.tmux = { status: 'failed', error: error.message }
+    process.exitCode = 1
   }
   return reports
 }

@@ -160,13 +160,39 @@ function costOf(cost) {
   return `$${COST_FIELDS.map((field) => cost[field]).join('/')} per 1M`
 }
 
+/** Collect missing required metadata fields for an unknown model declaration. */
+function missingRequiredMetadata(metadata, mergedApi) {
+  return REQUIRED_METADATA.filter((field) =>
+    field === 'api' ? mergedApi === undefined : metadata[field] === undefined,
+  )
+}
+
+/** Label each inherited catalog field with the source layer that supplied it. */
+function resolveOrigins(spec, metadata, base, routeApi) {
+  const origins = {}
+  for (const field of INHERITED_FIELDS) {
+    if (metadata[field] !== undefined) origins[field] = METADATA
+    else if (field === 'api' && base === undefined && routeApi !== undefined) origins[field] = ROUTE
+    else if (base === undefined) origins[field] = ABSENT
+    else origins[field] = spec.template === undefined ? INSTALLED : `template:${spec.template}`
+  }
+  return origins
+}
+
+/** Format optional tiered pricing rules when present in metadata. */
+function formatCostTiers(tiers) {
+  if (tiers === undefined) return {}
+  return {
+    tiers: tiers.map((tier) => `above ${tier.inputTokensAbove}: ${costOf(tier)}`).join('; '),
+  }
+}
+
 /** Resolve one catalog entry against the installed data it may inherit from. */
 export function resolve(spec, data, routeApi) {
   const metadata = spec.metadata ?? {}
-  const declared = Object.keys(metadata).length > 0
   const cloneOf = spec.template ?? spec.id
   const base = lookup(data, cloneOf, metadata.api)
-  if (base === undefined && !declared) {
+  if (base === undefined && Object.keys(metadata).length === 0) {
     return { error: `no source entry for ${cloneOf}; declare a template or metadata` }
   }
   const merged = { ...base, ...metadata, id: spec.id, name: spec.name ?? base?.name ?? spec.id }
@@ -175,12 +201,7 @@ export function resolve(spec, data, routeApi) {
   // Capacity and the request default are different numbers, and the resolver
   // caps one by the other: folding them would hide the mistake it refuses.
   const capacity = metadata.maxTokens ?? base?.maxTokens
-  const missing =
-    base === undefined
-      ? REQUIRED_METADATA.filter((field) =>
-          field === 'api' ? merged.api === undefined : metadata[field] === undefined,
-        )
-      : []
+  const missing = base === undefined ? missingRequiredMetadata(metadata, merged.api) : []
   if (missing.length > 0)
     return { error: `unknown model requires complete metadata: missing ${missing.join(', ')}` }
   if (
@@ -192,26 +213,13 @@ export function resolve(spec, data, routeApi) {
       error: `defaultMaxTokens ${spec.defaultMaxTokens} exceeds model maxTokens ${capacity}`,
     }
   }
-  const origins = {}
-  for (const field of INHERITED_FIELDS) {
-    if (metadata[field] !== undefined) origins[field] = METADATA
-    else if (field === 'api' && base === undefined && routeApi !== undefined) origins[field] = ROUTE
-    else if (base === undefined) origins[field] = ABSENT
-    else origins[field] = spec.template === undefined ? INSTALLED : `template:${spec.template}`
-  }
   return {
     model: { ...merged, maxTokens: capacity },
-    origins,
+    origins: resolveOrigins(spec, metadata, base, routeApi),
     levels: supportedLevels(merged.thinkingLevelMap),
     ...(spec.defaultMaxTokens === undefined ? {} : { requestMax: spec.defaultMaxTokens }),
     ...(spec.aliases === undefined ? {} : { aliases: spec.aliases.join(',') }),
-    ...(metadata.cost?.tiers === undefined
-      ? {}
-      : {
-          tiers: metadata.cost.tiers
-            .map((tier) => `above ${tier.inputTokensAbove}: ${costOf(tier)}`)
-            .join('; '),
-        }),
+    ...formatCostTiers(metadata.cost?.tiers),
   }
 }
 

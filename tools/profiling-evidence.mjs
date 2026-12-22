@@ -137,8 +137,8 @@ export function saveProfilingEvidence(folder, contents, name) {
   }
 }
 
-/** Reports must describe observed events, but rejected receipts must outlive scratch-home cleanup too. */
-export function verifyProfilingEvidence(home, expected, raw, exitCode, evidence, initialSessionId) {
+/** List private profiling receipts in timestamp order, throwing only after retaining safe siblings. */
+function readProfilingReports(home, expected, evidence) {
   const directory = join(home, ...REPORT_PARTS)
   let names = []
   try {
@@ -191,36 +191,11 @@ export function verifyProfilingEvidence(home, expected, raw, exitCode, evidence,
     reports.push({ name, file, contents })
   }
   if (unsafeReport) throw unsafeReport
-  if (expected === false) {
-    if (names.length !== EMPTY_REPORT_COUNT) throw new Error(FLAGLESS_REPORT_ERROR)
-    return
-  }
-  if (expected.failure) {
-    if (names.length !== EMPTY_REPORT_COUNT || !raw.includes(REPORT_FAILURE)) {
-      throw new Error(WRITE_FAILURE_ERROR)
-    }
-    evidence(Buffer.from(`${JSON.stringify({ status: WRITE_FAILURE_STATUS, exitCode })}\n`))
-    return
-  }
-  if (names.length !== (expected.count ?? DEFAULT_REPORT_COUNT))
-    throw new Error(COUNT_ERROR + names.length)
-  const { name, file, contents: bytes } = reports.at(LATEST_REPORT_INDEX)
-  const contents = bytes.toString(ENCODING)
-  const report = JSON.parse(contents)
-  if (expected.stableLaunch && report.sessionId !== initialSessionId)
-    throw new Error(INVOCATION_ID_ERROR)
-  for (const excluded of expected.excluded ?? []) {
-    if (contents.includes(excluded)) throw new Error(PRIVATE_CONTENT_ERROR)
-  }
-  if (
-    report.schemaVersion !== SCHEMA_VERSION ||
-    report.timing.unit !== TIMING_UNIT ||
-    report.exit.code !== exitCode
-  ) {
-    throw new Error(SCHEMA_ERROR)
-  }
-  if (!name.startsWith(encodeURIComponent(report.sessionId) + FILE_SEPARATOR))
-    throw new Error(FILENAME_ID_ERROR)
+  return { names, reports }
+}
+
+/** Validate timing metrics, milestone bounds, and readiness derivation in a parsed receipt. */
+function verifyReportTimings(report) {
   for (const key of REQUIRED_TIMES) {
     const value = report.timing[key]
     if (value !== null && (!Number.isFinite(value) || value < MIN_ELAPSED_MS))
@@ -245,6 +220,10 @@ export function verifyProfilingEvidence(home, expected, raw, exitCode, evidence,
     ? null
     : Math.max(...readyTimes)
   if (report.timing.startupMs !== expectedStartup) throw new Error(STARTUP_READINESS_ERROR)
+}
+
+/** Validate recorded phase timestamps, durations, required completed names, categories, and counts. */
+function verifyPhaseClocks(report) {
   for (const phase of report.phases) {
     if (
       !PHASE_STATUSES.has(phase.status) ||
@@ -255,7 +234,9 @@ export function verifyProfilingEvidence(home, expected, raw, exitCode, evidence,
     }
     if (phase.status === INCOMPLETE) {
       if (phase.endMs !== null || phase.durationMs !== null) throw new Error(INCOMPLETE_PHASE_ERROR)
-    } else if (
+      continue
+    }
+    if (
       !Number.isFinite(phase.endMs) ||
       phase.endMs < phase.startMs ||
       phase.endMs > report.timing.processLifetimeMs ||
@@ -264,19 +245,23 @@ export function verifyProfilingEvidence(home, expected, raw, exitCode, evidence,
       throw new Error(PHASE_DURATION_ERROR)
     }
   }
+}
+
+/** Validate required phase names, category pairs, and exact phase counts. */
+function verifyReportPhases(report, expected) {
+  verifyPhaseClocks(report)
   for (const phase of expected.phases ?? []) {
     if (!report.phases.some((row) => row.name === phase && row.status === COMPLETE))
       throw new Error(COMPLETE_PHASE_ERROR + phase)
   }
   for (const expectedPhase of expected.categories ?? []) {
-    if (
-      !report.phases.some(
-        (row) =>
-          row.name === expectedPhase.name &&
-          row.category === expectedPhase.category &&
-          row.status === COMPLETE,
-      )
-    ) {
+    const matched = report.phases.some(
+      (row) =>
+        row.name === expectedPhase.name &&
+        row.category === expectedPhase.category &&
+        row.status === COMPLETE,
+    )
+    if (!matched) {
       throw new Error(
         COMPLETE_CATEGORY_ERROR +
           expectedPhase.category +
@@ -290,7 +275,7 @@ export function verifyProfilingEvidence(home, expected, raw, exitCode, evidence,
     const count = report.phases.filter(
       (row) => row.name === expectedPhase.name && row.category === expectedPhase.category,
     ).length
-    if (count !== expectedPhase.count)
+    if (count !== expectedPhase.count) {
       throw new Error(
         PHASE_COUNT_ERROR +
           expectedPhase.category +
@@ -299,7 +284,22 @@ export function verifyProfilingEvidence(home, expected, raw, exitCode, evidence,
           ': ' +
           count,
       )
+    }
   }
+}
+
+function verifyTerminalRestorationOrder(file, raw) {
+  if (!raw.includes(REPORT_PREFIX + file)) throw new Error(MISSING_PATH_ERROR)
+  const exitedAlternate =
+    raw.includes(EXIT_ALTERNATE_SCREEN) &&
+    raw.indexOf(REPORT_PREFIX) > raw.lastIndexOf(EXIT_ALTERNATE_SCREEN)
+  if (raw.includes(ENTER_ALTERNATE_SCREEN) && !exitedAlternate) {
+    throw new Error(RESTORATION_ORDER_ERROR)
+  }
+}
+
+/** Validate exit, failure, readiness, and terminal restoration ordering against raw process output. */
+function verifyOutputAndRestoration(report, file, expected, raw) {
   if (expected.reason && report.exit.reason !== expected.reason) throw new Error(EXIT_PATH_ERROR)
   for (const phase of expected.failedPhases ?? []) {
     if (!report.phases.some((row) => row.name === phase && row.status === FAILED))
@@ -311,12 +311,49 @@ export function verifyProfilingEvidence(home, expected, raw, exitCode, evidence,
   if (expected.ready && (report.timing.startupMs === null || report.timing.firstFrameMs === null)) {
     throw new Error(MISSING_READINESS_ERROR)
   }
-  if (!raw.includes(REPORT_PREFIX + file)) throw new Error(MISSING_PATH_ERROR)
-  if (
-    raw.includes(ENTER_ALTERNATE_SCREEN) &&
-    (!raw.includes(EXIT_ALTERNATE_SCREEN) ||
-      raw.indexOf(REPORT_PREFIX) <= raw.lastIndexOf(EXIT_ALTERNATE_SCREEN))
-  ) {
-    throw new Error(RESTORATION_ORDER_ERROR)
+  verifyTerminalRestorationOrder(file, raw)
+}
+
+/** Verify top-level receipt metadata, privacy exclusions, schema version, and filename correlation. */
+function parseAndCheckReceiptHeader(reports, expected, exitCode, initialSessionId) {
+  const { name, file, contents: bytes } = reports.at(LATEST_REPORT_INDEX)
+  const contents = bytes.toString(ENCODING)
+  const report = JSON.parse(contents)
+  if (expected.stableLaunch && report.sessionId !== initialSessionId)
+    throw new Error(INVOCATION_ID_ERROR)
+  for (const excluded of expected.excluded ?? []) {
+    if (contents.includes(excluded)) throw new Error(PRIVATE_CONTENT_ERROR)
   }
+  if (
+    report.schemaVersion !== SCHEMA_VERSION ||
+    report.timing.unit !== TIMING_UNIT ||
+    report.exit.code !== exitCode
+  ) {
+    throw new Error(SCHEMA_ERROR)
+  }
+  if (!name.startsWith(encodeURIComponent(report.sessionId) + FILE_SEPARATOR))
+    throw new Error(FILENAME_ID_ERROR)
+  return { report, file }
+}
+
+/** Reports must describe observed events, but rejected receipts must outlive scratch-home cleanup too. */
+export function verifyProfilingEvidence(home, expected, raw, exitCode, evidence, initialSessionId) {
+  const { names, reports } = readProfilingReports(home, expected, evidence)
+  if (expected === false) {
+    if (names.length !== EMPTY_REPORT_COUNT) throw new Error(FLAGLESS_REPORT_ERROR)
+    return
+  }
+  if (expected.failure) {
+    if (names.length !== EMPTY_REPORT_COUNT || !raw.includes(REPORT_FAILURE)) {
+      throw new Error(WRITE_FAILURE_ERROR)
+    }
+    evidence(Buffer.from(`${JSON.stringify({ status: WRITE_FAILURE_STATUS, exitCode })}\n`))
+    return
+  }
+  if (names.length !== (expected.count ?? DEFAULT_REPORT_COUNT))
+    throw new Error(COUNT_ERROR + names.length)
+  const { report, file } = parseAndCheckReceiptHeader(reports, expected, exitCode, initialSessionId)
+  verifyReportTimings(report)
+  verifyReportPhases(report, expected)
+  verifyOutputAndRestoration(report, file, expected, raw)
 }
