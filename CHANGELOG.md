@@ -8,6 +8,24 @@ breaking change, and a patch carries only fixes.
 
 ## [Unreleased]
 
+## [0.19.1] - 2026-12-22
+
+### Compatibility
+
+- Verified harness release moves to dsh `0.3.0-rc.4`, the release the registry
+  serves as `latest`, while keeping `0.3.0-rc.3` verified and retaining the
+  `>=0.3.0-rc.3 <0.4.0-0` range. Mounted and development harness packages move
+  to `0.3.0-rc.4` in `package.json` and `compat/pi-tui/package.json`.
+
+### Security
+
+- Replaced the temporary `0.3.0-rc.3` release-age waiver with the 33 exact
+  `@deepseek-ai/dsh-*@0.3.0-rc.4` packages (the 6 non-`dsh` sibling packages
+  cleared the seven-day window), with the owner's approval. Remove the waiver on
+  or after `2026-12-24 12:08 UTC`, when the youngest entry
+  (`@deepseek-ai/dsh-cordis-host-runner@0.3.0-rc.4`) clears the seven-day
+  window.
+
 ## [0.19.0] - 2026-12-22
 
 ### Compatibility
@@ -1730,7 +1748,8 @@ Not published: release signature verification failed. Its changes ship in
 - Publication through npm OIDC trusted publishing, with the first version
   bootstrapped by hand ([#5](https://github.com/sagmans/dsh-tui/pull/5)).
 
-[Unreleased]: https://github.com/sagmans/dsh-tui/compare/v0.19.0...HEAD
+[Unreleased]: https://github.com/sagmans/dsh-tui/compare/v0.19.1...HEAD
+[0.19.1]: https://github.com/sagmans/dsh-tui/compare/v0.19.0...v0.19.1
 [0.19.0]: https://github.com/sagmans/dsh-tui/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/sagmans/dsh-tui/compare/v0.17.1...v0.18.0
 [0.17.1]: https://github.com/sagmans/dsh-tui/compare/v0.17.0...v0.17.1

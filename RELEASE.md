@@ -54,11 +54,11 @@ The manifest declares `dsh.compatibility.dsh` as `>=0.3.0-rc.3 <0.4.0-0`. The
 upper bound stops below the next line's first prerelease: dsh judges plugin
 version ranges with prereleases included, and read that way `<0.4.0` admits
 `0.4.0` release candidates. `node tools/harness-matrix.mjs` requires that
-ceiling. Its `dsh.compatibility.dshReleases` lists only `0.3.0-rc.3` as
-verified. Do not treat the rest of the declared range as tested. Mounted harness
-dependencies and harness development dependencies name that exact release;
-harness peers are open (`*`) and optional. These declarations do not guarantee
-deduplication in a consumer tree.
+ceiling. Its `dsh.compatibility.dshReleases` lists `0.3.0-rc.3` and
+`0.3.0-rc.4` as verified. Do not treat the rest of the declared range as
+tested. Mounted harness dependencies and harness development dependencies name
+`0.3.0-rc.4`; harness peers are open (`*`) and optional. These declarations do
+not guarantee deduplication in a consumer tree.
 
 `verify` runs `node tools/harness-matrix.mjs` to check manifest consistency
 offline. It checks release bounds and line, mounted dependency declarations

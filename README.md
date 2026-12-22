@@ -134,11 +134,12 @@ profile.
 
 ### Use the installed Harness launcher
 
-The manifest declares `>=0.3.0-rc.3 <0.4.0-0`, but lists only `0.3.0-rc.3` as a
-verified release. Range membership alone does not prove compatibility. Run
-`dsh --version` and use that installed release for dogfooding. `pnpm dsh` from a
-Harness source checkout runs a development host, not the verified installed
-release. It can migrate `settings.yaml`; do not use it for TUI dogfooding.
+The manifest declares `>=0.3.0-rc.3 <0.4.0-0`, and lists `0.3.0-rc.3` and
+`0.3.0-rc.4` as verified. Range membership alone does not prove compatibility.
+Run `dsh --version` and use that installed release for dogfooding. `pnpm dsh`
+from a Harness source checkout runs a development host, not the verified
+installed release. It can migrate `settings.yaml`; do not use it for TUI
+dogfooding.
 
 The surface probes required and optional services at startup, and selects
 settings APIs by capability. These checks do not validate the host version or
@@ -161,7 +162,7 @@ prints nothing and never exits, and `--help` waits with it.
 
 **npm can report `overriding peer dependency` while a harness tree resolves.** A
 warning alone does not mean the install failed; check its exit status. This
-plugin pins its mounted harness dependencies to `0.3.0-rc.3` and declares
+plugin pins its mounted harness dependencies to `0.3.0-rc.4` and declares
 optional harness peers as `*`. Optional peers avoid automatic installation when
 absent; neither open peers nor exact dependencies guarantee consumer
 deduplication. The consumer install smoke checks package-copy counts for its
@@ -749,7 +750,7 @@ sections can produce identical public descriptors. TUI cannot detect that
 transition
 without host validity metadata, so section-provider defaults remain active.
 
-The verified `0.3.0-rc.3` settings service has no legacy import alias from
+The verified `0.3.0-rc.4` settings service has no legacy import alias from
 `dsh-tui` to `tui`.
 Exporting Config does not resolve that namespace mismatch. The service renames
 `settings.yaml` to `settings.yaml.imported` before import completes.
@@ -1107,7 +1108,7 @@ The package is a Cordis plugin bundle that stacks over `@deepseek-ai/dsh-base`:
   through this bundle's own `host/runner` entry point. The code runtime PTC mode
   runs programs against is a base row of its own (`ptc-runtime`) on the
   supported line, so this bundle mounts none of its own. The registry, preset,
-  and runner packages are plain dependencies pinned to `0.3.0-rc.3`; these pins
+  and runner packages are plain dependencies pinned to `0.3.0-rc.4`; these pins
   do not guarantee one copy in every consumer tree.
 - `@sagmans/dsh-tui` owns the terminal: it creates or resumes one agent through
   `ctx.agents`, folds `session/event` into transcript rows and work state,
@@ -1417,7 +1418,7 @@ node tools/pty-drive.mjs --home "$S" --seconds 20 --prompt ''
 node tools/pty-drive.mjs --home "$S" --prompt 'Run: echo hi' --click 20:12
 ```
 
-A minimal home starts on the shipped defaults. On verified `0.3.0-rc.3`, the
+A minimal home starts on the shipped defaults. On verified `0.3.0-rc.4`, the
 settings service renames legacy `settings.yaml` before attempting a one-time
 import into matching profile entries. Rejected sections remain only in
 `settings.yaml.imported`. Use the active profile patch for current preferences,

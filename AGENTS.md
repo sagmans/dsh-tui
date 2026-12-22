@@ -127,9 +127,10 @@ agent rows the profile already registers: duplicate registrations can fail with
 bundle.
 
 **The declared harness range is not the verified list.** The manifest declares
-`>=0.3.0-rc.3 <0.4.0-0`, but lists only `0.3.0-rc.3` as verified. Mounted and
-development harness dependencies pin that release; harness peers are open (`*`)
-and optional. These declarations do not guarantee consumer deduplication.
+`>=0.3.0-rc.3 <0.4.0-0`, and lists `0.3.0-rc.3` and `0.3.0-rc.4` as verified.
+Mounted and development harness dependencies pin `0.3.0-rc.4`; harness peers are
+open (`*`) and optional. These declarations do not guarantee consumer
+deduplication.
 `node tools/harness-matrix.mjs` checks manifest consistency, not installed
 versions, compilation, or runtime behavior. `--check-registry` checks only the
 `latest` dist-tag, not RC tags. Consumer install smoke checks selected install
