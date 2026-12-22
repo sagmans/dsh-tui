@@ -355,6 +355,26 @@ export async function canonicalOrUndefined(path: string): Promise<string | undef
  * directories first. This best-effort completion list retains available rows
  * when a subtree cannot be read, rather than discarding the rest of the tree.
  */
+async function resolveFallbackEntry(
+  cwd: string,
+  canonicalRoot: string,
+  path: string,
+  entry: Dirent,
+  queue: string[],
+): Promise<Candidate | undefined> {
+  if (entry.isSymbolicLink()) {
+    const target = await linkedTarget(canonicalRoot, join(cwd, path))
+    if (target === undefined) return undefined
+    // A link is offered as the thing it names and never followed: following
+    // one would let a single entry stand in for a tree outside the workspace.
+    return { path, isDirectory: target }
+  }
+  if (!entry.isDirectory()) return { path, isDirectory: false }
+  if (SKIP_DIRECTORIES.has(entry.name)) return undefined
+  if (depthOf(path) < MAX_WALK_DEPTH) queue.push(path)
+  return { path, isDirectory: true }
+}
+
 async function walkFiles(cwd: string, signal: AbortSignal): Promise<readonly Candidate[]> {
   if (signal.aborted) return []
   const canonicalRoot = await canonicalOrUndefined(cwd)
@@ -376,21 +396,8 @@ async function walkFiles(cwd: string, signal: AbortSignal): Promise<readonly Can
       if (found.length >= MAX_WALK_ENTRIES) return found
       const path = directory === '' ? entry.name : `${directory}/${entry.name}`
       if (!offerablePath(path)) continue
-      if (entry.isSymbolicLink()) {
-        const target = await linkedTarget(canonicalRoot, join(cwd, path))
-        if (target === undefined) continue
-        // A link is offered as the thing it names and never followed: following
-        // one would let a single entry stand in for a tree outside the workspace.
-        found.push({ path, isDirectory: target })
-        continue
-      }
-      if (!entry.isDirectory()) {
-        found.push({ path, isDirectory: false })
-        continue
-      }
-      if (SKIP_DIRECTORIES.has(entry.name)) continue
-      found.push({ path, isDirectory: true })
-      if (depthOf(path) < MAX_WALK_DEPTH) queue.push(path)
+      const candidate = await resolveFallbackEntry(cwd, canonicalRoot, path, entry, queue)
+      if (candidate !== undefined) found.push(candidate)
     }
   }
   return found

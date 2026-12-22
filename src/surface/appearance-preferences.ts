@@ -37,168 +37,180 @@ export interface AppearancePreferences {
   readonly listen: () => () => void
 }
 
+interface PreferenceState {
+  configBacked: boolean
+  home: PreferenceHome
+  activeScope: SectionScope | undefined
+  privacyRevision: number | undefined
+  hadUser: boolean
+  blocked: { enabled: boolean; ghost: boolean }
+  readSection: () => TuiSettings
+  chooseTheme: (name: string) => void
+}
+
+function observeRawPrivacy(state: PreferenceState): void {
+  try {
+    const user = state.activeScope?.readUser()
+    if (user === undefined) return
+    if (user.revision !== state.privacyRevision) {
+      state.privacyRevision = user.revision
+      state.hadUser = false
+      state.blocked = { enabled: false, ghost: false }
+    }
+    if (user.value === undefined && state.hadUser) state.blocked = { enabled: true, ghost: true }
+    state.hadUser ||= user.value !== undefined
+    const section = asRecord(user.value)
+    const history = asRecord(section?.history)
+    if (
+      (user.value !== undefined && section === undefined) ||
+      (section?.history !== undefined && history === undefined)
+    ) {
+      state.blocked = { enabled: true, ghost: true }
+    } else {
+      if (history?.enabled !== undefined && history.enabled !== true) state.blocked.enabled = true
+      if (history?.ghost !== undefined && history.ghost !== true) state.blocked.ghost = true
+    }
+  } catch {
+    // Unreadable raw preferences cannot authorize recording or suggestions.
+    state.blocked = { enabled: true, ghost: true }
+  }
+}
+
+function homeForScope(scope: SectionScope): PreferenceHome {
+  if (scope.kind === 'unsupported') return { kind: 'unknown' }
+  if (scope.kind !== 'config') return { kind: 'section' }
+  return scope.document === undefined
+    ? { kind: 'unknown' }
+    : { kind: 'document', path: scope.document }
+}
+
+function readScopedSettings(scope: SectionScope, ports: AppearancePreferencePorts): TuiSettings {
+  return readScope(
+    {
+      get: () => {
+        const raw = scope.get()
+        if (scope.kind !== 'config') return raw
+        const record = asRecord(raw)
+        if (record === undefined) return raw
+        const history = asRecord(record.history)
+        if (record.history !== undefined && history === undefined) return raw
+        return {
+          ...record,
+          history: {
+            ...history,
+            enabled: history?.enabled === undefined ? false : history.enabled,
+            ghost: history?.ghost === undefined ? false : history.ghost,
+          },
+        }
+      },
+    },
+    ports.problem,
+    ports.applied(),
+  )
+}
+
+function attachPreferencesScope(
+  settingsCtx: { readonly settings: Parameters<typeof openSection>[0] } & Context,
+  ports: AppearancePreferencePorts,
+  configNamespace: string | undefined,
+  state: PreferenceState,
+): void {
+  let scope: SectionScope
+  try {
+    scope = openSection(settingsCtx.settings, {
+      owner: settingsCtx,
+      ns: TUI_SETTINGS_NAMESPACE,
+      schema: TuiSettingsSchema,
+      entry: ports.rowSettings(),
+      config: { ns: configNamespace, get: ports.rowSettings, live: ports.rowSettingsLive },
+      onChange: () => {
+        ports.apply()
+        ports.restyle()
+      },
+    })
+  } catch (error) {
+    ports.disableHistory()
+    ports.problem(
+      `${settingsProblemMessage(error)} · prompt history stays off until the section parses`,
+    )
+    return
+  }
+  state.activeScope = scope
+  state.home = homeForScope(scope)
+  state.privacyRevision = undefined
+  state.hadUser = false
+  state.blocked = { enabled: false, ghost: false }
+  state.configBacked = scope.kind === 'config'
+  state.readSection = () => readScopedSettings(scope, ports)
+  state.chooseTheme = (name) => {
+    void scope.update({ theme: name }).then(
+      () => {
+        ports.apply()
+        ports.restyle()
+        ports.notice(`theme · ${name} · written to the settings document`)
+      },
+      (error: unknown) => {
+        ports.restorePreview()
+        ports.problem(settingsProblemMessage(error))
+      },
+    )
+  }
+  ports.apply()
+}
+
 /** Keep attachment, persistence, and notifications on the same checked settings source. */
 export function createAppearancePreferences(
   ctx: Context,
   ports: AppearancePreferencePorts,
 ): AppearancePreferences {
-  let configBacked = false
-  // Unknown until a supported owner answers: no owner means no file worth naming.
-  let home: PreferenceHome = { kind: 'unknown' }
-  let activeScope: SectionScope | undefined
-  // Where descriptors expose raw opt-outs, rejection may leave both revision and notifications unchanged.
-  // Keep their veto for that revision so a rejected opt-in cannot resume history.
-  let privacyRevision: number | undefined
-  let hadUser = false
-  let blocked = { enabled: false, ghost: false }
-  const observePrivacy = (): void => {
-    try {
-      const user = activeScope?.readUser()
-      if (user === undefined) return
-      if (user.revision !== privacyRevision) {
-        privacyRevision = user.revision
-        hadUser = false
-        blocked = { enabled: false, ghost: false }
-      }
-      // An invalid root is omitted by describe(); valid removal advances the revision.
-      if (user.value === undefined && hadUser) blocked = { enabled: true, ghost: true }
-      hadUser ||= user.value !== undefined
-      const section = asRecord(user.value)
-      const history = asRecord(section?.history)
-      if (
-        (user.value !== undefined && section === undefined) ||
-        (section?.history !== undefined && history === undefined)
-      ) {
-        blocked = { enabled: true, ghost: true }
-      } else {
-        if (history?.enabled !== undefined && history.enabled !== true) blocked.enabled = true
-        if (history?.ghost !== undefined && history.ghost !== true) blocked.ghost = true
-      }
-    } catch {
-      // Unreadable raw preferences cannot authorize recording or suggestions.
-      blocked = { enabled: true, ghost: true }
-    }
-  }
-  let readSection = (): TuiSettings => {
-    const row = readScope({ get: ports.rowSettings }, ports.problem)
-    // Until a supported owner can read preferences, absence cannot authorize recording.
-    return { ...row, history: { ...row.history, enabled: false, ghost: false } }
-  }
-  // Without a writable owner, leaving the preview would imply a choice that cannot persist.
-  let chooseTheme = (_name: string): void => {
-    ports.restorePreview()
-    ports.problem(WRITE_UNSUPPORTED)
-  }
-  // Profile settings address local row IDs, not the Loader's qualified entry paths.
   const configNamespace = (ctx.fiber as { entry?: { options: { id?: string } } }).entry?.options.id
-  const register = (): void => {
-    // Row appearance must exist before prompt memory, even when Cordis defers attachment.
-    ports.apply()
-    ctx.inject(['settings'], (settingsCtx) => {
-      let scope: SectionScope
-      try {
-        scope = openSection(settingsCtx.settings, {
-          owner: settingsCtx,
-          ns: TUI_SETTINGS_NAMESPACE,
-          schema: TuiSettingsSchema,
-          entry: ports.rowSettings(),
-          config: { ns: configNamespace, get: ports.rowSettings, live: ports.rowSettingsLive },
-          onChange: () => {
-            ports.apply()
-            ports.restyle()
-          },
-        })
-      } catch (error) {
-        ports.disableHistory()
-        ports.problem(
-          `${settingsProblemMessage(error)} · prompt history stays off until the section parses`,
-        )
-        return
-      }
-      activeScope = scope
-      home =
-        scope.kind === 'config'
-          ? scope.document === undefined
-            ? { kind: 'unknown' }
-            : { kind: 'document', path: scope.document }
-          : scope.kind === 'unsupported'
-            ? { kind: 'unknown' }
-            : { kind: 'section' }
-      privacyRevision = undefined
-      hadUser = false
-      blocked = { enabled: false, ghost: false }
-      configBacked = scope.kind === 'config'
-      // Give rejected candidates the painter’s last valid appearance and applied privacy opt-outs, not fresh defaults.
-      readSection = () =>
-        readScope(
-          {
-            get: () => {
-              const raw = scope.get()
-              if (scope.kind !== 'config') return raw
-              const record = asRecord(raw)
-              if (record === undefined) return raw
-              const history = asRecord(record.history)
-              // Legacy import follows Loader activation. Missing switches cannot opt in first.
-              if (record.history !== undefined && history === undefined) return raw
-              return {
-                ...record,
-                history: {
-                  ...history,
-                  enabled: history?.enabled === undefined ? false : history.enabled,
-                  ghost: history?.ghost === undefined ? false : history.ghost,
-                },
-              }
-            },
-          },
-          ports.problem,
-          ports.applied(),
-        )
-      // A preview is not a persisted choice: success requires owner acceptance; rejection must restore the applied appearance.
-      chooseTheme = (name) => {
-        void scope.update({ theme: name }).then(
-          () => {
-            ports.apply()
-            ports.restyle()
-            ports.notice(`theme · ${name} · written to the settings document`)
-          },
-          (error: unknown) => {
-            ports.restorePreview()
-            ports.problem(settingsProblemMessage(error))
-          },
-        )
-      }
-      ports.apply()
-    })
-  }
-  const listen = (): (() => void) => {
-    const changed = (ns: unknown): void => {
-      if (String(ns) !== TUI_SETTINGS_NAMESPACE && String(ns) !== configNamespace) return
-      ports.apply()
-      ports.restyle()
-    }
-    // The harness folds a section's committed value into its one document event,
-    // so a write made by another surface still reaches the reader without a reload.
-    const config = ctx.on('settings/document-updated', changed)
-    return () => {
-      config()
-    }
+  const state: PreferenceState = {
+    configBacked: false,
+    home: { kind: 'unknown' },
+    activeScope: undefined,
+    privacyRevision: undefined,
+    hadUser: false,
+    blocked: { enabled: false, ghost: false },
+    readSection: () => {
+      const row = readScope({ get: ports.rowSettings }, ports.problem)
+      // Until a supported owner reads preferences, absence cannot authorize history.
+      return { ...row, history: { ...row.history, enabled: false, ghost: false } }
+    },
+    chooseTheme: () => {
+      ports.restorePreview()
+      ports.problem(WRITE_UNSUPPORTED)
+    },
   }
   return {
     read: () => {
-      const section = readSection()
-      // Attachment and commits must establish raw-layer presence before the first history use.
-      observePrivacy()
+      const section = state.readSection()
+      observeRawPrivacy(state)
       return section
     },
-    configBacked: () => configBacked,
-    home: () => home,
-    chooseTheme: (name) => chooseTheme(name),
+    configBacked: () => state.configBacked,
+    home: () => state.home,
+    chooseTheme: (name) => state.chooseTheme(name),
     allowsHistory: (field, applied) => {
-      // Raw opt-outs may produce no change event, so each history use must consult the veto.
-      observePrivacy()
-      return applied && !blocked[field]
+      observeRawPrivacy(state)
+      return applied && !state.blocked[field]
     },
-    register,
-    listen,
+    register: () => {
+      // Row appearance must exist before prompt memory even when Cordis defers attachment.
+      ports.apply()
+      ctx.inject(['settings'], (settingsCtx) =>
+        attachPreferencesScope(settingsCtx, ports, configNamespace, state),
+      )
+    },
+    listen: () => {
+      const changed = (ns: unknown): void => {
+        if (String(ns) !== TUI_SETTINGS_NAMESPACE && String(ns) !== configNamespace) return
+        ports.apply()
+        ports.restyle()
+      }
+      const stop = ctx.on('settings/document-updated', changed)
+      return () => {
+        stop()
+      }
+    },
   }
 }

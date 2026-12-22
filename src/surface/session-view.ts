@@ -82,222 +82,171 @@ export interface SessionView {
   readonly agentListeners: () => readonly (() => void)[]
 }
 
+interface SessionViewState {
+  presentScope: Agent | undefined
+  readonly model: TranscriptModel
+  readonly work: WorkFold
+  viewedSession: SessionId
+  readonly viewGeneration: ViewGeneration
+  readonly foldCursor: FoldCursor
+}
+
+function applyViewEvent(
+  state: SessionViewState,
+  event: { readonly type: string; readonly data?: unknown },
+  past: boolean,
+): void {
+  if (past) state.model.applyPast(event)
+  else state.model.apply(event)
+  state.work.apply(event)
+}
+
+function applyDurableViewEvent(
+  state: SessionViewState,
+  ports: SessionViewPorts,
+  session: SessionId,
+  event: ForkEvent,
+  past: boolean,
+): void {
+  const cut = ports.stagedCutoff()
+  if (
+    cut !== undefined &&
+    session === ports.drivenSession() &&
+    typeof event.seq === 'number' &&
+    event.seq >= cut
+  )
+    return
+  if (state.foldCursor.accept(session, event)) applyViewEvent(state, event, past)
+}
+
+function resetViewState(state: SessionViewState): () => boolean {
+  const current = state.viewGeneration.begin()
+  state.model.reset()
+  state.work.reset()
+  return current
+}
+
+async function foldViewHistory(
+  ctx: Context,
+  state: SessionViewState,
+  ports: SessionViewPorts,
+  id: SessionId,
+  through?: number,
+  current: () => boolean = () => true,
+): Promise<number> {
+  state.presentScope = ports.agentScope(id)
+  state.foldCursor.reset()
+  const inMemory = ports.liveEvents(id)
+  if (inMemory !== undefined) {
+    const events = through === undefined ? inMemory : inMemory.slice(0, through)
+    for (const event of events) applyDurableViewEvent(state, ports, id, event, true)
+    return events.length
+  }
+  const history = createSessionHistory(ctx)
+  if (history === undefined) return 0
+  return replayIfCurrent(
+    () => history.read(id),
+    current,
+    (event) => applyDurableViewEvent(state, ports, id, event, true),
+  )
+}
+
+async function showViewSession(
+  ctx: Context,
+  state: SessionViewState,
+  ports: SessionViewPorts,
+  id: SessionId,
+): Promise<void> {
+  const previous = state.viewedSession
+  const current = resetViewState(state)
+  state.viewedSession = id
+  try {
+    await foldViewHistory(ctx, state, ports, id, undefined, current)
+  } catch (error) {
+    if (!current()) return
+    state.model.notice(failureNotice('could not read that session', error))
+  }
+  if (!current()) return
+  const driven = ports.drivenSession()
+  const returned = id === driven && previous !== driven
+  state.model.marker(returned ? 'back to the session this terminal drives' : `viewing ${id}`)
+  ports.render()
+}
+
 /**
  * The transcript on screen: what is drawn, and never which agent is driven.
- *
- * The model, the work fold and the identity they are folded for are one owner
- * because the reader's view is one thing: a durable event reaches both folds,
- * and a switch of identity resets both. What this owner drives — the agent, its
- * staged cutoff, and the terminal it paints — stays with the surface that
- * composes it, so a reader can watch a child's conversation without moving the
- * commands, the approvals, or the bell.
  */
 export function createSessionView(ctx: Context, ports: SessionViewPorts): SessionView {
-  /**
-   * The agent scope the tool presenter resolves against.
-   *
-   * Tools are registered in the scoped world the session's preset mounts, so a
-   * card can only read its tool's own render intent while this names that
-   * agent. It follows whatever session the transcript is folding, because a
-   * child on screen reads through the child's scope, not the parent's.
-   */
-  let presentScope: Agent | undefined
-  const model = new TranscriptModel(createToolPresenter(ctx, () => presentScope))
-  const work = new WorkFold()
-  /** The session the transcript is showing, which can be one of its children. */
-  let viewedSession = ports.initialSession
-  const viewGeneration = new ViewGeneration()
-  /**
-   * The fold's place in the viewed session's durable sequence.
-   *
-   * A resumed session is folded while its agent's loop is already live, so the
-   * same event can reach the surface twice: once on the stream and once from the
-   * log the fold is reading. The sequence number every durable event carries is
-   * what tells the two apart.
-   */
-  const foldCursor = new FoldCursor()
-
-  /** A view switch passes this predicate to its stored-log fold to reject a late read after another reset. */
-  const reset = (): (() => boolean) => {
-    const current = viewGeneration.begin()
-    model.reset()
-    work.reset()
-    return current
+  let state!: SessionViewState
+  state = {
+    presentScope: undefined,
+    model: new TranscriptModel(createToolPresenter(ctx, () => state.presentScope)),
+    work: new WorkFold(),
+    viewedSession: ports.initialSession,
+    viewGeneration: new ViewGeneration(),
+    foldCursor: new FoldCursor(),
   }
-
-  /** Feed one durable event to everything that folds it. */
-  const applyEvent = (
-    event: { readonly type: string; readonly data?: unknown },
-    past: boolean,
-  ): void => {
-    if (past) model.applyPast(event)
-    else model.apply(event)
-    work.apply(event)
-  }
-
-  /**
-   * Fold one durable event into the view, unless a staged cursor hides it.
-   *
-   * Undo never deletes, so the log keeps the hidden suffix; this filter is the
-   * one place the transcript and the log disagree about where the session ends.
-   */
-  const applyDurable = (session: SessionId, event: ForkEvent, past: boolean): void => {
-    const cut = ports.stagedCutoff()
-    if (
-      cut !== undefined &&
-      session === ports.drivenSession() &&
-      typeof event.seq === 'number' &&
-      event.seq >= cut
-    )
-      return
-    if (foldCursor.accept(session, event)) applyEvent(event, past)
-  }
-
-  /**
-   * Replay a stored session so a resumed run opens on the conversation the
-   * reader left, not on an empty screen: the durable log is the transcript.
-   */
-  /**
-   * Fold one session's history into the transcript.
-   *
-   * A live session answers from memory, which is the only source that includes
-   * events not yet flushed and the only one that works for a child that has not
-   * materialized; a session this process is not running falls back to storage.
-   */
-  const foldHistory = async (
+  const fold = (
     id: SessionId,
     through?: number,
     current: () => boolean = () => true,
-  ): Promise<number> => {
-    // Resolved before the fold so every card reads its tool through the scope
-    // that actually registered it; a stored session nobody runs has none.
-    presentScope = ports.agentScope(id)
-    // Every fold starts a cleared transcript, so a session already known to the
-    // cursor is read from its first event rather than from where it left off.
-    foldCursor.reset()
-    const inMemory = ports.liveEvents(id)
-    if (inMemory !== undefined) {
-      const events = through === undefined ? inMemory : inMemory.slice(0, through)
-      for (const event of events) applyDurable(id, event, true)
-      return events.length
-    }
-    // Only a live session can be staged: undo acts on the agent this terminal
-    // drives, and a stored log has no cursor to hide a suffix from.
-    const history = createSessionHistory(ctx)
-    if (history === undefined) return 0
-    return replayIfCurrent(
-      () => history.read(id),
-      current,
-      (event) => applyDurable(id, event, true),
-    )
-  }
-
-  const replayHistory = async (id: SessionId): Promise<void> => {
-    try {
-      const folded = await foldHistory(id)
-      if (folded > 0) model.notice(`replayed ${folded} events from the stored log`)
-    } catch (error) {
-      model.notice(failureNotice('could not replay this session', error))
-    }
-  }
-
-  /**
-   * Show another session in the transcript without leaving this one.
-   *
-   * A delegation is an ordinary session, so the reader can read what a child is
-   * doing rather than only that it exists; the agent this terminal drives does
-   * not change, which keeps commands, approvals, and the bell where they were.
-   */
-  const showSession = async (id: SessionId): Promise<void> => {
-    const previous = viewedSession
-    const current = reset()
-    viewedSession = id
-    try {
-      await foldHistory(id, undefined, current)
-    } catch (error) {
-      if (!current()) return
-      model.notice(failureNotice('could not read that session', error))
-    }
-    if (!current()) return
-    const driven = ports.drivenSession()
-    const returned = id === driven && previous !== driven
-    model.marker(returned ? 'back to the session this terminal drives' : `viewing ${id}`)
-    ports.render()
-  }
-
-  const showAgentSession = async (): Promise<void> => {
-    await showSession(ports.drivenSession())
-  }
-
-  /** Every event of a session, from memory when this process runs it. */
-  const sessionEvents = async (id: SessionId): Promise<readonly ForkEvent[]> => {
-    const inMemory = ports.liveEvents(id)
-    if (inMemory !== undefined) return inMemory
-    const history = createSessionHistory(ctx)
-    return history === undefined ? [] : history.read(id)
-  }
-
-  /**
-   * Fold one durable event of the session on screen, and repaint.
-   *
-   * The two owners filter independently: this fold follows the viewed session,
-   * while activity, timer, title, bell, and job board follow the driven agent.
-   * Watching a child must not move the parent's surface state to that child.
-   */
-  const observe = (id: SessionId, event: ForkEvent): void => {
-    if (id !== viewedSession) return
-    presentScope = ports.agentScope(id)
-    applyDurable(id, event, false)
-    ports.render()
-  }
-
-  /**
-   * The listeners that follow the viewed agent's own stream.
-   *
-   * The transcript belongs to the session on screen, while status, the bell,
-   * and the queue stay with the agent this terminal drives. A live delta or a
-   * failure folded into the wrong model would print one session's words as
-   * another's, and the durable copy that follows would never correct it.
-   */
-  const agentListeners = (): readonly (() => void)[] => [
-    ctx.on('agent/error', (payload) => {
-      if (payload.agent.id !== viewedSession) return
-      model.reportError(payload.error)
-      ports.render()
-    }),
-    ctx.on('agent/assistant-stream', (payload) => {
-      if (payload.agent.id !== viewedSession) return
-      if (payload.frame.type !== 'chunk') return
-      model.applyStreamChunk(payload.frame.chunk)
-      ports.render()
-    }),
-  ]
-
+  ): Promise<number> => foldViewHistory(ctx, state, ports, id, through, current)
+  const show = (id: SessionId): Promise<void> => showViewSession(ctx, state, ports, id)
   return {
-    viewed: () => viewedSession,
-    viewingChild: () => viewedSession !== ports.drivenSession(),
-    notice: (message) => model.notice(message),
-    screenOnlyNotice: (message, exportMessage) => model.screenOnlyNotice(message, exportMessage),
-    marker: (text) => model.marker(text),
-    reportError: (error) => model.reportError(error),
-    model,
-    workState: () => work.state(),
-    sessionEvents,
+    viewed: () => state.viewedSession,
+    viewingChild: () => state.viewedSession !== ports.drivenSession(),
+    notice: (message) => state.model.notice(message),
+    screenOnlyNotice: (message, exportMessage) =>
+      state.model.screenOnlyNotice(message, exportMessage),
+    marker: (text) => state.model.marker(text),
+    reportError: (error) => state.model.reportError(error),
+    model: state.model,
+    workState: () => state.work.state(),
+    sessionEvents: async (id) => {
+      const inMemory = ports.liveEvents(id)
+      if (inMemory !== undefined) return inMemory
+      const history = createSessionHistory(ctx)
+      return history === undefined ? [] : history.read(id)
+    },
     setPresentScope: (scope) => {
-      presentScope = scope
+      state.presentScope = scope
     },
     clearPresentScope: () => {
-      presentScope = undefined
+      state.presentScope = undefined
     },
-    reset,
+    reset: () => resetViewState(state),
     setViewed: (id) => {
-      viewedSession = id
+      state.viewedSession = id
     },
-    fold: foldHistory,
-    replay: replayHistory,
-    show: showSession,
-    showDriven: showAgentSession,
-    observe,
-    agentListeners,
+    fold,
+    replay: async (id) => {
+      try {
+        const folded = await fold(id)
+        if (folded > 0) state.model.notice(`replayed ${folded} events from the stored log`)
+      } catch (error) {
+        state.model.notice(failureNotice('could not replay this session', error))
+      }
+    },
+    show,
+    showDriven: () => show(ports.drivenSession()),
+    observe: (id, event) => {
+      if (id !== state.viewedSession) return
+      state.presentScope = ports.agentScope(id)
+      applyDurableViewEvent(state, ports, id, event, false)
+      ports.render()
+    },
+    agentListeners: () => [
+      ctx.on('agent/error', (payload) => {
+        if (payload.agent.id !== state.viewedSession) return
+        state.model.reportError(payload.error)
+        ports.render()
+      }),
+      ctx.on('agent/assistant-stream', (payload) => {
+        if (payload.agent.id !== state.viewedSession) return
+        if (payload.frame.type !== 'chunk') return
+        state.model.applyStreamChunk(payload.frame.chunk)
+        ports.render()
+      }),
+    ],
   }
 }

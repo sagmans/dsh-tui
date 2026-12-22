@@ -24,6 +24,35 @@ export interface LaunchIntent {
  * and `--new`) overlap, so an ambiguous combination is refused here rather
  * than silently picking one: a wrong guess would resume the wrong conversation.
  */
+/** Parse explicit resume flags and positional arguments before applying session conflict checks. */
+function resolveResumeSelection(
+  mode: string,
+  flagValue: string,
+  positional: string,
+  hasResumeFlag: boolean,
+): {
+  readonly resumeId: string
+  readonly resumePicker: boolean
+  readonly resumeRequested: boolean
+} {
+  if (flagValue !== '' && positional !== '' && flagValue !== positional) {
+    throw new LaunchUsageError(
+      'session id given twice with different values (--resume and positional)',
+    )
+  }
+  const byModeOrFlag = mode === 'resume' || hasResumeFlag
+  if (positional !== '' && mode === '' && !hasResumeFlag) {
+    throw new LaunchUsageError('a session id requires resume mode or --resume')
+  }
+  const resumeId = flagValue !== '' ? flagValue : positional
+  return {
+    resumeId,
+    // An empty --resume (bare flag) asks for the picker rather than a fresh session.
+    resumePicker: resumeId === '' && byModeOrFlag,
+    resumeRequested: byModeOrFlag || positional !== '',
+  }
+}
+
 export function resolveLaunchIntent(input: {
   readonly mode: string | undefined
   readonly session: string | undefined
@@ -36,23 +65,18 @@ export function resolveLaunchIntent(input: {
   }
   const flagValue = typeof input.resumeFlag === 'string' ? input.resumeFlag.trim() : ''
   const positional = input.session?.trim() ?? ''
-  if (flagValue !== '' && positional !== '' && flagValue !== positional) {
-    throw new LaunchUsageError(
-      'session id given twice with different values (--resume and positional)',
-    )
-  }
-  if (positional !== '' && mode === '' && input.resumeFlag === undefined) {
-    throw new LaunchUsageError('a session id requires resume mode or --resume')
-  }
-  const resumeId = flagValue !== '' ? flagValue : positional
-  const resumeRequested = mode === 'resume' || input.resumeFlag !== undefined || positional !== ''
-  if (input.newSession === true && resumeRequested) {
+  const selection = resolveResumeSelection(
+    mode,
+    flagValue,
+    positional,
+    input.resumeFlag !== undefined,
+  )
+  if (input.newSession === true && selection.resumeRequested) {
     throw new LaunchUsageError('--new cannot be combined with a resume session id or mode')
   }
   return {
-    resumeId,
-    // An empty --resume (bare flag) asks for the picker rather than a fresh session.
-    resumePicker: resumeId === '' && (mode === 'resume' || input.resumeFlag !== undefined),
+    resumeId: selection.resumeId,
+    resumePicker: selection.resumePicker,
   }
 }
 

@@ -78,271 +78,263 @@ export interface HerdrReporter {
   registerExitRelease(): () => void
 }
 
-export function createHerdrReporter(): HerdrReporter {
+interface ReporterState {
+  readonly env: HerdrEnvironment
+  readonly client: ReturnType<typeof createHerdrClient>
+  readonly nextSeq: ReturnType<typeof createReportSequence>
+  /** Key waits by slot so replacements do not double-count a decision. */
+  readonly waits: Map<string, string>
+  driverRunning: boolean
+  backgroundRunning: boolean
+  sessionId: string | undefined
+  wantedState: LifecycleReport | undefined
+  wantedSession: { readonly sessionId: string; readonly reason: SessionStartReason } | undefined
+  wantedMetadata: Readonly<Record<string, string | undefined>> | undefined
+  /** Starts settled rather than owed until a wait exists to name. */
+  wantedLabel: string | undefined
+  stateSent: boolean
+  sessionSent: boolean
+  metadataSent: boolean
+  labelSent: boolean
+  released: boolean
+  retryTimer: ReturnType<typeof setTimeout> | undefined
+  retryAttempt: number
+  releasing: Promise<void> | undefined
+  reclaimTimer: ReturnType<typeof setInterval> | undefined
+  reclaiming: boolean
+}
+
+function createReporterState(): ReporterState {
   const env = process.env
-  const client = createHerdrClient(env)
-  const nextSeq = createReportSequence()
-  // A fresh sequence rides along: Herdr keeps the newest number per source and
-  // drops a release that cannot beat the reports this pane already sent.
-  const release = (): void => releaseAgentSync(env, nextSeq())
-  /**
-   * Key waits by slot so replacements do not double-count a decision.
-   *
-   * Distinct slots retain insertion order; replacing a title keeps its slot
-   * in place. The last remaining slot in that order names the row.
-   */
-  const waits = new Map<string, string>()
-  let driverRunning = false
-  let backgroundRunning = false
-  let sessionId: string | undefined
-  let wantedState: LifecycleReport | undefined
-  let wantedSession: { readonly sessionId: string; readonly reason: SessionStartReason } | undefined
-  let wantedMetadata: Readonly<Record<string, string | undefined>> | undefined
-  /**
-   * The label Herdr should be showing for a blocked row, if any.
-   *
-   * It starts settled rather than owed: a pane that has never held a wait has
-   * nothing for Herdr to forget, and clearing a label it never received would be
-   * a report spent on nothing.
-   */
-  let wantedLabel: string | undefined
-  let stateSent = false
-  let sessionSent = false
-  let metadataSent = false
-  let labelSent = true
-  let released = false
-  let retryTimer: ReturnType<typeof setTimeout> | undefined
-  let retryAttempt = 0
-  let releasing: Promise<void> | undefined
-  let reclaimTimer: ReturnType<typeof setInterval> | undefined
-  /** One check at a time: a slow answer must not stack reads behind it. */
-  let reclaiming = false
-
-  const owed = (): boolean =>
-    (wantedState !== undefined && !stateSent) ||
-    (wantedSession !== undefined && !sessionSent) ||
-    (wantedMetadata !== undefined && !metadataSent) ||
-    !labelSent
-
-  const cancelRetry = (): void => {
-    if (retryTimer !== undefined) clearTimeout(retryTimer)
-    retryTimer = undefined
-    retryAttempt = 0
+  return {
+    env,
+    client: createHerdrClient(env),
+    nextSeq: createReportSequence(),
+    waits: new Map(),
+    driverRunning: false,
+    backgroundRunning: false,
+    sessionId: undefined,
+    wantedState: undefined,
+    wantedSession: undefined,
+    wantedMetadata: undefined,
+    wantedLabel: undefined,
+    stateSent: false,
+    sessionSent: false,
+    metadataSent: false,
+    labelSent: true,
+    released: false,
+    retryTimer: undefined,
+    retryAttempt: 0,
+    releasing: undefined,
+    reclaimTimer: undefined,
+    reclaiming: false,
   }
+}
 
-  /**
-   * Try an unacknowledged report again, later.
-   *
-   * A report that failed leaves the pane reading as something it is not, and
-   * the surface may have nothing else to say: a turn that ended while the
-   * socket was down produces no further event, so the retry cannot wait for
-   * one. The wait backs off so a socket that stays down is not hammered, and it
-   * never holds the process open.
-   */
-  const scheduleRetry = (): void => {
-    if (released || retryTimer !== undefined) return
-    retryAttempt += 1
-    const wait = Math.min(RETRY_BASE_MS * 2 ** (retryAttempt - 1), RETRY_MAX_MS)
-    retryTimer = setTimeout(() => {
-      retryTimer = undefined
-      flush()
-    }, wait)
-    retryTimer.unref()
+function hasOwedReports(state: ReporterState): boolean {
+  return (
+    (state.wantedState !== undefined && !state.stateSent) ||
+    (state.wantedSession !== undefined && !state.sessionSent) ||
+    (state.wantedMetadata !== undefined && !state.metadataSent) ||
+    !state.labelSent
+  )
+}
+
+function cancelRetryTimer(state: ReporterState): void {
+  if (state.retryTimer !== undefined) clearTimeout(state.retryTimer)
+  state.retryTimer = undefined
+  state.retryAttempt = 0
+}
+
+function scheduleReporterRetry(state: ReporterState): void {
+  if (state.released || state.retryTimer !== undefined) return
+  state.retryAttempt += 1
+  const wait = Math.min(RETRY_BASE_MS * 2 ** (state.retryAttempt - 1), RETRY_MAX_MS)
+  state.retryTimer = setTimeout(() => {
+    state.retryTimer = undefined
+    flushReporter(state)
+  }, wait)
+  state.retryTimer.unref()
+}
+
+function trackReporterSend(state: ReporterState, send: Promise<boolean>, onFail: () => void): void {
+  void send.then((delivered) => {
+    if (!delivered) {
+      onFail()
+      scheduleReporterRetry(state)
+      return
+    }
+    if (!hasOwedReports(state)) cancelRetryTimer(state)
+  })
+}
+
+/**
+ * Send what Herdr has not acknowledged. Each flag is set before the send and
+ * cleared only by failure so the next publish retries only missing reports.
+ */
+function flushReporter(state: ReporterState): void {
+  if (state.released) return
+  if (state.wantedSession !== undefined && !state.sessionSent) {
+    const report = state.wantedSession
+    state.sessionSent = true
+    trackReporterSend(
+      state,
+      state.client.reportSession({
+        sessionId: report.sessionId,
+        seq: state.nextSeq(),
+        reason: report.reason,
+      }),
+      () => {
+        state.sessionSent = false
+      },
+    )
   }
-
-  /**
-   * Send what Herdr has not acknowledged.
-   *
-   * A report that failed is still owed: a socket that was down while a turn ran
-   * would otherwise leave the pane reading as working forever, and a session
-   * whose identity never arrived is one a reader cannot return to. Each flag is
-   * set before the send and cleared only by a failure, so the next publish
-   * retries exactly what is missing and a delivered report is never repeated.
-   */
-  const flush = (): void => {
-    if (released) return
-    const afterDelivery = (delivered: boolean): void => {
-      if (!delivered) {
-        scheduleRetry()
-        return
-      }
-      if (!owed()) cancelRetry()
-    }
-    if (wantedSession !== undefined && !sessionSent) {
-      const report = wantedSession
-      sessionSent = true
-      void client
-        .reportSession({ sessionId: report.sessionId, seq: nextSeq(), reason: report.reason })
-        .then((delivered) => {
-          if (!delivered) sessionSent = false
-          afterDelivery(delivered)
-        })
-    }
-    if (wantedMetadata !== undefined && !metadataSent) {
-      const tokens = wantedMetadata
-      metadataSent = true
-      void client.reportMetadata(tokens).then((delivered) => {
-        if (!delivered) metadataSent = false
-        afterDelivery(delivered)
-      })
-    }
-    if (!labelSent) {
-      // Ahead of the state so the row is named by the time it reads as blocked:
-      // a reader glancing at the sidebar should not catch it without its title.
-      const label = wantedLabel
-      labelSent = true
-      void client.reportStateLabel(label).then((delivered) => {
-        if (!delivered) labelSent = false
-        afterDelivery(delivered)
-      })
-    }
-    if (wantedState !== undefined && !stateSent) {
-      const next = wantedState
-      stateSent = true
-      void client
-        .reportState({ state: next.state, message: next.message, seq: nextSeq(), sessionId })
-        .then((delivered) => {
-          if (!delivered) stateSent = false
-          afterDelivery(delivered)
-        })
-    }
+  if (state.wantedMetadata !== undefined && !state.metadataSent) {
+    const tokens = state.wantedMetadata
+    state.metadataSent = true
+    trackReporterSend(state, state.client.reportMetadata(tokens), () => {
+      state.metadataSent = false
+    })
   }
-
-  /**
-   * Claim the pane again when Herdr no longer shows the row.
-   *
-   * A row can go away without a single report failing: the multiplexer
-   * restarted and lost every claim it held, or a process that borrowed this pane
-   * claimed the row and released it on its way out with a number that beats
-   * every report this surface already made. Nothing announces either, so the
-   * pane is asked instead, and only a pane that really has no row is written to
-   * — a write for nothing would raise the reader's attention again.
-   */
-  const reclaim = async (): Promise<void> => {
-    if (released || reclaiming || !client.enabled) return
-    reclaiming = true
-    try {
-      const row = await client.readRow()
-      // `unknown` is a server that did not answer, which is not evidence of a
-      // lost row, and `other` is a claim another source owns and can clear.
-      if (row !== 'none') return
-      stateSent = false
-      sessionSent = false
-      metadataSent = false
-      // Only a label Herdr is meant to be showing is owed again: a row that is
-      // gone holds no label, and a surface with no label to offer has nothing
-      // to clear.
-      labelSent = wantedLabel === undefined
-      flush()
-    } finally {
-      reclaiming = false
-    }
+  if (!state.labelSent) {
+    // Ahead of state so the sidebar displays the block reason immediately.
+    const label = state.wantedLabel
+    state.labelSent = true
+    trackReporterSend(state, state.client.reportStateLabel(label), () => {
+      state.labelSent = false
+    })
   }
-
-  const startReclaim = (): void => {
-    if (reclaimTimer !== undefined || released || !client.enabled) return
-    reclaimTimer = setInterval(() => void reclaim(), RECLAIM_INTERVAL_MS)
-    // Never a reason for the process to stay alive: the pane's exit is what
-    // hands the row back.
-    reclaimTimer.unref()
+  if (state.wantedState !== undefined && !state.stateSent) {
+    const next = state.wantedState
+    state.stateSent = true
+    trackReporterSend(
+      state,
+      state.client.reportState({
+        state: next.state,
+        message: next.message,
+        seq: state.nextSeq(),
+        sessionId: state.sessionId,
+      }),
+      () => {
+        state.stateSent = false
+      },
+    )
   }
+}
 
-  const stopReclaim = (): void => {
-    if (reclaimTimer === undefined) return
-    clearInterval(reclaimTimer)
-    reclaimTimer = undefined
+async function reclaimReporterRow(state: ReporterState): Promise<void> {
+  if (state.released || state.reclaiming || !state.client.enabled) return
+  state.reclaiming = true
+  try {
+    const row = await state.client.readRow()
+    if (row !== 'none') return
+    state.stateSent = false
+    state.sessionSent = false
+    state.metadataSent = false
+    state.labelSent = state.wantedLabel === undefined
+    flushReporter(state)
+  } finally {
+    state.reclaiming = false
   }
+}
 
+function startReporterReclaim(state: ReporterState): void {
+  if (state.reclaimTimer !== undefined || state.released || !state.client.enabled) return
+  state.reclaimTimer = setInterval(() => void reclaimReporterRow(state), RECLAIM_INTERVAL_MS)
+  state.reclaimTimer.unref()
+}
+
+function stopReporterReclaim(state: ReporterState): void {
+  if (state.reclaimTimer === undefined) return
+  clearInterval(state.reclaimTimer)
+  state.reclaimTimer = undefined
+}
+
+function publishReporterState(state: ReporterState, force: boolean): void {
+  const next = lifecycleReport({
+    blockedCount: state.waits.size,
+    blockedMessage: [...state.waits.values()].at(-1),
+    driverRunning: state.driverRunning,
+    backgroundRunning: state.backgroundRunning,
+  })
+  if (force || isReportChange(state.wantedState, next)) {
+    state.wantedState = next
+    state.stateSent = false
+  }
+  const label = stateLabelFor(next)
+  if (label !== state.wantedLabel) {
+    state.wantedLabel = label
+    state.labelSent = false
+  }
+  flushReporter(state)
+}
+
+function releaseReporterSync(state: ReporterState): void {
+  if (state.released) return
+  state.released = true
+  cancelRetryTimer(state)
+  stopReporterReclaim(state)
+  state.client.stop()
+  // A fresh sequence drops stale post-exit claims on Herdr's side.
+  releaseAgentSync(state.env, state.nextSeq())
+}
+
+export function createHerdrReporter(): HerdrReporter {
+  const state = createReporterState()
   const reporter: HerdrReporter = {
-    enabled: client.enabled,
+    enabled: state.client.enabled,
     driver(status) {
-      driverRunning = status === 'running'
-      reporter.publish()
+      state.driverRunning = status === 'running'
+      publishReporterState(state, false)
     },
     background(running) {
-      backgroundRunning = running
-      reporter.publish()
+      state.backgroundRunning = running
+      publishReporterState(state, false)
     },
     block(key, message) {
-      waits.set(key, boundedMessage(message))
-      reporter.publish()
+      state.waits.set(key, boundedMessage(message))
+      publishReporterState(state, false)
     },
     unblock(key) {
-      // Slot keys carry no owner identity: callers must avoid clearing a
-      // replacement wait when an older owner settles.
-      waits.delete(key)
-      reporter.publish()
+      // Slot keys carry no owner identity: callers must avoid clearing replacement waits.
+      state.waits.delete(key)
+      publishReporterState(state, false)
     },
     session(input) {
-      sessionId = input.id
-      wantedSession = { sessionId: input.id, reason: input.reason }
-      sessionSent = false
-      wantedMetadata = { [METADATA_TOKENS.session]: input.id, [METADATA_TOKENS.cwd]: input.cwd }
-      metadataSent = false
-      // Forced: a switch can land on the state Herdr already shows, and the
-      // session identity is part of what the pane means.
-      reporter.publish(true)
-      // A pane that has a session is one a reader can be sent back to, so it is
-      // worth the read that proves the row is still there.
-      startReclaim()
+      state.sessionId = input.id
+      state.wantedSession = { sessionId: input.id, reason: input.reason }
+      state.sessionSent = false
+      state.wantedMetadata = {
+        [METADATA_TOKENS.session]: input.id,
+        [METADATA_TOKENS.cwd]: input.cwd,
+      }
+      state.metadataSent = false
+      publishReporterState(state, true)
+      startReporterReclaim(state)
     },
     publish(force = false) {
-      const next = lifecycleReport({
-        blockedCount: waits.size,
-        blockedMessage: [...waits.values()].at(-1),
-        driverRunning,
-        backgroundRunning,
-      })
-      if (force || isReportChange(wantedState, next)) {
-        wantedState = next
-        stateSent = false
-      }
-      const label = stateLabelFor(next)
-      // Not forced with the state: a session switch changes what the pane is
-      // called, never which decision it owes, so re-sending a label Herdr
-      // already holds would be noise on the wire.
-      if (label !== wantedLabel) {
-        wantedLabel = label
-        labelSent = false
-      }
-      flush()
+      publishReporterState(state, force)
     },
     releaseSync() {
-      // One release is enough: both the exit path and the teardown path can ask,
-      // and a second spawn would only delay the process leaving.
-      if (released) return
-      released = true
-      cancelRetry()
-      stopReclaim()
-      // Nothing may be reported after this: the pane is no longer an agent, and
-      // a report that landed later would claim the row back for a process that
-      // is on its way out.
-      client.stop()
-      release()
+      releaseReporterSync(state)
     },
     release() {
-      if (released) return Promise.resolve()
-      // Reports already on the wire are waited for before the row goes back:
-      // Herdr ignores the release of a pane nothing has claimed, so a report
-      // that arrived after it would claim the row back with an older number.
-      // The synchronous release stays as the path an exit cannot skip. One
-      // promise is shared so two callers cannot release against each other.
-      releasing ??= (async () => {
-        client.stop()
-        await client.settle()
-        reporter.releaseSync()
+      if (state.released) return Promise.resolve()
+      state.releasing ??= (async () => {
+        state.client.stop()
+        await state.client.settle()
+        releaseReporterSync(state)
       })()
-      return releasing
+      return state.releasing
     },
     registerExitRelease() {
-      const listener = (): void => reporter.releaseSync()
+      const listener = (): void => releaseReporterSync(state)
       process.once('exit', listener)
       return () => {
         process.off('exit', listener)
       }
     },
   }
-
   return reporter
 }
 

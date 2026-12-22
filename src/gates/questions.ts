@@ -236,6 +236,97 @@ export class QuestionGate {
     this.customFrom = 0
   }
 
+  /** Route list navigation, toggle, skip, and confirm keybindings before falling back to filter input. */
+  private handleListCommandKey(
+    question: GateQuestion,
+    matched: readonly PositionedOption[],
+    data: string,
+  ): { readonly handled: boolean; readonly answer: GateAnswer[] | undefined } {
+    const keys = this.keys()
+    if (matchesAction(keys, 'question.up', data)) {
+      this.cursor = Math.max(0, this.cursor - 1)
+      this.customFrom = this.cursor
+      return { handled: true, answer: undefined }
+    }
+    if (matchesAction(keys, 'question.down', data)) {
+      // Below the last option sits the free-text row, which is the second way
+      // to reach it; a list with nothing left to show steps straight onto it.
+      if (this.cursor >= matched.length - 1) {
+        this.atCustom = true
+      } else {
+        this.cursor += 1
+        this.customFrom = this.cursor
+      }
+      return { handled: true, answer: undefined }
+    }
+    if (question.options.length > 0 && matchesAction(keys, 'question.toggle', data)) {
+      const row = this.currentRow(question)
+      if (row !== undefined) this.pick(row.position)
+      this.customFrom = this.cursor
+      return { handled: true, answer: undefined }
+    }
+    if (matchesAction(keys, 'question.skip', data)) {
+      this.advance()
+      return { handled: true, answer: this.result() }
+    }
+    if (matchesAction(keys, 'question.confirm', data)) {
+      this.confirmCurrentListChoice(question)
+      this.confirm()
+      return { handled: true, answer: this.result() }
+    }
+    return { handled: false, answer: undefined }
+  }
+
+  /** Commit the hovered filter row or custom filter text when confirming without an explicit toggle. */
+  private confirmCurrentListChoice(question: GateQuestion): void {
+    const chosen = this.chosen[this.index] ?? []
+    if (question.options.length === 0 || chosen.length > 0) return
+    // A reader who typed enough to narrow the list is naming the row it
+    // left under the cursor; one who typed an id the list does not hold is
+    // naming that instead, which is why the typed text becomes the answer.
+    const row = this.currentRow(question)
+    if (row !== undefined) this.pick(row.position)
+    else if (this.typed.trim() !== '') this.custom[this.index] = this.typed.trim()
+  }
+
+  /** Route backspace, space, numeric hotkeys, and printable text when the option list is active. */
+  private handleListInputKey(
+    question: GateQuestion,
+    matched: readonly PositionedOption[],
+    data: string,
+  ): void {
+    if (matchesKey(data, 'backspace')) {
+      // The same routing typing follows: a question without options has no
+      // filter to erase, and the delete belongs to the answer it collected.
+      if (this.typingAnswer(question)) {
+        this.input.handleInput(data)
+        return
+      }
+      this.typed = deleteLastGrapheme(this.typed)
+      this.cursor = 0
+      return
+    }
+    if (matchesKey(data, 'space')) {
+      this.absorb(' ')
+      return
+    }
+    const text = typedText(data)
+    if (question.options.length > 0 && text !== undefined && /^[0-9]$/u.test(text)) {
+      const digit = Number.parseInt(text, 10)
+      if (digit === CUSTOM_ROW_NUMBER) {
+        this.atCustom = true
+        return
+      }
+      const row = matched[digit - 1]
+      if (row !== undefined) {
+        this.pick(row.position)
+        this.customFrom = digit - 1
+      }
+      return
+    }
+    if (text !== undefined) this.absorb(text)
+  }
+
   /** Apply one key press; returns the batch answer the first time it completes. */
   handleKey(data: string): GateAnswer[] | undefined {
     if (releasedKey(data)) return undefined
@@ -262,76 +353,9 @@ export class QuestionGate {
     if (this.atCustom) return this.handleCustomKey(data)
 
     const matched = this.matched(question)
-    const keys = this.keys()
-    if (matchesAction(keys, 'question.up', data)) {
-      this.cursor = Math.max(0, this.cursor - 1)
-      this.customFrom = this.cursor
-      return undefined
-    }
-    if (matchesAction(keys, 'question.down', data)) {
-      // Below the last option sits the free-text row, which is the second way
-      // to reach it; a list with nothing left to show steps straight onto it.
-      if (this.cursor >= matched.length - 1) {
-        this.atCustom = true
-      } else {
-        this.cursor += 1
-        this.customFrom = this.cursor
-      }
-      return undefined
-    }
-    if (question.options.length > 0 && matchesAction(keys, 'question.toggle', data)) {
-      const row = this.currentRow(question)
-      if (row !== undefined) this.pick(row.position)
-      this.customFrom = this.cursor
-      return undefined
-    }
-    if (matchesAction(keys, 'question.skip', data)) {
-      this.advance()
-      return this.result()
-    }
-    if (matchesAction(keys, 'question.confirm', data)) {
-      const chosen = this.chosen[this.index] ?? []
-      if (question.options.length > 0 && chosen.length === 0) {
-        // A reader who typed enough to narrow the list is naming the row it
-        // left under the cursor; one who typed an id the list does not hold is
-        // naming that instead, which is why the typed text becomes the answer.
-        const row = this.currentRow(question)
-        if (row !== undefined) this.pick(row.position)
-        else if (this.typed.trim() !== '') this.custom[this.index] = this.typed.trim()
-      }
-      this.confirm()
-      return this.result()
-    }
-    if (matchesKey(data, 'backspace')) {
-      // The same routing typing follows: a question without options has no
-      // filter to erase, and the delete belongs to the answer it collected.
-      if (this.typingAnswer(question)) {
-        this.input.handleInput(data)
-        return undefined
-      }
-      this.typed = deleteLastGrapheme(this.typed)
-      this.cursor = 0
-      return undefined
-    }
-    if (matchesKey(data, 'space')) {
-      this.absorb(' ')
-      return undefined
-    }
-    const text = typedText(data)
-    if (question.options.length > 0 && text !== undefined && /^[0-9]$/u.test(text)) {
-      const digit = Number.parseInt(text, 10)
-      if (digit === CUSTOM_ROW_NUMBER) {
-        this.atCustom = true
-        return undefined
-      }
-      const row = matched[digit - 1]
-      if (row !== undefined) {
-        this.pick(row.position)
-        this.customFrom = digit - 1
-      }
-      return undefined
-    }
-    if (text !== undefined) this.absorb(text)
+    const command = this.handleListCommandKey(question, matched, data)
+    if (command.handled) return command.answer
+    this.handleListInputKey(question, matched, data)
     return undefined
   }
 

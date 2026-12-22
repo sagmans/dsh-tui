@@ -76,24 +76,10 @@ function shortPath(path: string, home: string | undefined): string {
   return `…/${segments.slice(-PATH_SEGMENTS).join('/')}`
 }
 
-/**
- * One line of state, ordered by what a reader asks first: is it working, what is
- * it, how full is the context, and where am I.
- *
- * Each segment is its own element, so a reader can quiet the path without
- * losing the model, and the separator is one too.
- */
-function formatStatus(facts: StatusFacts, width: number, theme: TuiTheme): string {
-  const segments: Segment[] = []
-  /**
-   * A segment is collected as its source wrote it and drawn when the row is
-   * assembled: a sequence has to be read before its width is measured, and the
-   * column it starts at is only known while the row is being built.
-   */
-  const push = (token: TuiToken, text: string, join = false): void => {
-    if (!theme.visible(token)) return
-    segments.push({ token, text, join })
-  }
+type PushSegment = (token: TuiToken, text: string, join?: boolean) => void
+
+/** Emit transient chord, return navigation, and live session state segments. */
+function appendStateSegments(push: PushSegment, facts: StatusFacts): void {
   // An armed chord is transient and needs the reader's eye now, so it leads the
   // row: a row cut to width loses its tail, never what is about to happen.
   if (facts.chord !== undefined && facts.chord !== '') push('status.prefix', facts.chord)
@@ -109,6 +95,10 @@ function formatStatus(facts: StatusFacts, width: number, theme: TuiTheme): strin
   } else {
     push('status.activity.ready', `${READY_MARK} ready`)
   }
+}
+
+/** Emit mode, selected model route qualifiers, and active permission preset segments. */
+function appendRouteSegments(push: PushSegment, facts: StatusFacts): void {
   // The mode comes first: it decides which tools exist at all, so a reader who
   // saw a tool disappear needs it before the model that ran it.
   if (facts.agentPreset !== undefined && facts.agentPreset !== '')
@@ -126,6 +116,10 @@ function formatStatus(facts: StatusFacts, width: number, theme: TuiTheme): strin
     if (qualifiers.length > 0) push('status.effort', ` (${qualifiers.join(SEPARATOR_TEXT)})`, true)
   }
   if (facts.preset !== undefined && facts.preset !== '') push('status.permission', facts.preset)
+}
+
+/** Emit parked stash counts, context usage metrics, and working directory segments. */
+function appendUsageSegments(push: PushSegment, facts: StatusFacts): void {
   // Parked drafts come before the running numbers: a row cut to width loses its
   // tail, and a reader who cannot see the count cannot know the directory is
   // holding work they meant to come back to.
@@ -143,6 +137,29 @@ function formatStatus(facts: StatusFacts, width: number, theme: TuiTheme): strin
   if (facts.cacheRate !== undefined)
     push('status.cache', `cache ${Math.round(facts.cacheRate * 100)}%`)
   push('status.cwd', shortPath(facts.cwd, facts.home))
+}
+
+/**
+ * One line of state, ordered by what a reader asks first: is it working, what is
+ * it, how full is the context, and where am I.
+ *
+ * Each segment is its own element, so a reader can quiet the path without
+ * losing the model, and the separator is one too.
+ */
+function formatStatus(facts: StatusFacts, width: number, theme: TuiTheme): string {
+  const segments: Segment[] = []
+  /**
+   * A segment is collected as its source wrote it and drawn when the row is
+   * assembled: a sequence has to be read before its width is measured, and the
+   * column it starts at is only known while the row is being built.
+   */
+  const push: PushSegment = (token, text, join = false) => {
+    if (!theme.visible(token)) return
+    segments.push({ token, text, join })
+  }
+  appendStateSegments(push, facts)
+  appendRouteSegments(push, facts)
+  appendUsageSegments(push, facts)
   // The row is one row whatever a fact carried: a break that survived the cut
   // would be written as a move down, over the row beneath the bar.
   return oneRow(renderSegments(segments, width, theme))

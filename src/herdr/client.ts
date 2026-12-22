@@ -101,6 +101,119 @@ interface QueuedReport {
   readonly settle: (delivered: boolean) => void
 }
 
+interface ClientQueueState {
+  readonly enabled: boolean
+  readonly paneId: string | undefined
+  readonly socketPath: string | undefined
+  requestNumber: number
+  queued: QueuedReport[]
+  pumping: boolean
+  closed: boolean
+  waiters: Array<() => void>
+}
+
+function nextWireRequest(
+  state: ClientQueueState,
+  method: string,
+  params: Record<string, unknown>,
+): WireRequest {
+  return {
+    id: `${HERDR_SOURCE}:${String(process.pid)}:${String(++state.requestNumber)}`,
+    method,
+    params,
+  }
+}
+
+function wakeWaiters(state: ClientQueueState): void {
+  const waiting = state.waiters
+  state.waiters = []
+  for (const resolve of waiting) resolve()
+}
+
+async function pumpClientQueue(state: ClientQueueState): Promise<void> {
+  if (state.pumping) return
+  state.pumping = true
+  try {
+    while (!state.closed && state.queued.length > 0) {
+      const next = state.queued.shift()
+      if (next === undefined) break
+      const delivered =
+        state.socketPath === undefined
+          ? true
+          : await sendWithRetry(
+              state.socketPath,
+              next.request,
+              DEFAULT_ATTEMPTS,
+              DEFAULT_TIMEOUT_MS,
+              () => state.closed,
+            )
+      next.settle(delivered)
+    }
+  } finally {
+    state.pumping = false
+    wakeWaiters(state)
+  }
+}
+
+function enqueueClientReport(
+  state: ClientQueueState,
+  method: string,
+  params: Record<string, unknown>,
+  coalescing: boolean,
+): Promise<boolean> {
+  return new Promise<boolean>((resolve) => {
+    // Inactive reporting is settled, not delivered: optional integration must
+    // not make the reporter retry work this client cannot send.
+    if (
+      state.closed ||
+      !state.enabled ||
+      state.paneId === undefined ||
+      state.socketPath === undefined
+    ) {
+      resolve(true)
+      return
+    }
+    const request = nextWireRequest(state, method, {
+      pane_id: state.paneId,
+      source: HERDR_SOURCE,
+      agent: HERDR_AGENT,
+      ...params,
+    })
+    if (coalescing && state.queued.some((entry) => entry.coalescing)) {
+      const superseded = state.queued.filter((entry) => entry.coalescing)
+      state.queued = state.queued.filter((entry) => !entry.coalescing)
+      // Superseded, not lost: the report that replaced it says what this one
+      // said and more, so nothing is left owed to Herdr.
+      for (const entry of superseded) entry.settle(true)
+    }
+    state.queued.push({ request, coalescing, settle: resolve })
+    void pumpClientQueue(state)
+  })
+}
+
+async function readPaneRow(state: ClientQueueState): Promise<PaneRow> {
+  if (
+    state.closed ||
+    !state.enabled ||
+    state.paneId === undefined ||
+    state.socketPath === undefined
+  ) {
+    return 'unknown'
+  }
+  const answer = await requestWithRetry(
+    state.socketPath,
+    nextWireRequest(state, 'pane.get', { pane_id: state.paneId }),
+    DEFAULT_ATTEMPTS,
+    DEFAULT_TIMEOUT_MS,
+    () => state.closed,
+  )
+  if (!answer.ok) return 'unknown'
+  const agent = paneAgent(answer.result)
+  if (agent === undefined) return 'unknown'
+  if (agent === null) return 'none'
+  return agent === HERDR_AGENT ? 'ours' : 'other'
+}
+
 /**
  * Create the client for one pane.
  *
@@ -114,91 +227,23 @@ export function createHerdrClient(env: HerdrEnvironment = process.env): HerdrCli
   const socketPath = env[HERDR_SOCKET_PATH_VAR]
   // Herdr exports all three together; requiring each keeps a half-configured
   // environment from producing reports that name no pane.
-  const enabled =
-    env[HERDR_ENV_VAR] === HERDR_ENV_FLAG && paneId !== undefined && socketPath !== undefined
-  let requestNumber = 0
-  let queued: QueuedReport[] = []
-  let pumping = false
-  let closed = false
-  let waiters: Array<() => void> = []
-
-  const wake = (): void => {
-    const waiting = waiters
-    waiters = []
-    for (const resolve of waiting) resolve()
+  const state: ClientQueueState = {
+    enabled:
+      env[HERDR_ENV_VAR] === HERDR_ENV_FLAG && paneId !== undefined && socketPath !== undefined,
+    paneId,
+    socketPath,
+    requestNumber: 0,
+    queued: [],
+    pumping: false,
+    closed: false,
+    waiters: [],
   }
-
-  const deliver = async (request: WireRequest): Promise<boolean> =>
-    socketPath === undefined
-      ? true
-      : sendWithRetry(socketPath, request, DEFAULT_ATTEMPTS, DEFAULT_TIMEOUT_MS, () => closed)
-
-  const pump = async (): Promise<void> => {
-    if (pumping) return
-    pumping = true
-    try {
-      while (!closed && queued.length > 0) {
-        const next = queued.shift()
-        if (next === undefined) break
-        next.settle(await deliver(next.request))
-      }
-    } finally {
-      pumping = false
-      wake()
-    }
-  }
-
-  const enqueue = (
-    method: string,
-    params: Record<string, unknown>,
-    coalescing: boolean,
-  ): Promise<boolean> =>
-    new Promise<boolean>((resolve) => {
-      // Inactive reporting is settled, not delivered: optional integration must
-      // not make the reporter retry work this client cannot send.
-      if (closed || !enabled || paneId === undefined || socketPath === undefined) {
-        resolve(true)
-        return
-      }
-      const request: WireRequest = {
-        id: `${HERDR_SOURCE}:${String(process.pid)}:${String(++requestNumber)}`,
-        method,
-        params: { pane_id: paneId, source: HERDR_SOURCE, agent: HERDR_AGENT, ...params },
-      }
-      if (coalescing && queued.some((entry) => entry.coalescing)) {
-        const superseded = queued.filter((entry) => entry.coalescing)
-        queued = queued.filter((entry) => !entry.coalescing)
-        // Superseded, not lost: the report that replaced it says what this one
-        // said and more, so nothing is left owed to Herdr.
-        for (const entry of superseded) entry.settle(true)
-      }
-      queued.push({ request, coalescing, settle: resolve })
-      void pump()
-    })
-
   return {
-    enabled,
-    async readRow() {
-      if (closed || !enabled || paneId === undefined || socketPath === undefined) return 'unknown'
-      const answer = await requestWithRetry(
-        socketPath,
-        {
-          id: `${HERDR_SOURCE}:${String(process.pid)}:${String(++requestNumber)}`,
-          method: 'pane.get',
-          params: { pane_id: paneId },
-        },
-        DEFAULT_ATTEMPTS,
-        DEFAULT_TIMEOUT_MS,
-        () => closed,
-      )
-      if (!answer.ok) return 'unknown'
-      const agent = paneAgent(answer.result)
-      if (agent === undefined) return 'unknown'
-      if (agent === null) return 'none'
-      return agent === HERDR_AGENT ? 'ours' : 'other'
-    },
-    reportState(report) {
-      return enqueue(
+    enabled: state.enabled,
+    readRow: () => readPaneRow(state),
+    reportState: (report) =>
+      enqueueClientReport(
+        state,
         'pane.report_agent',
         {
           state: report.state,
@@ -207,10 +252,10 @@ export function createHerdrClient(env: HerdrEnvironment = process.env): HerdrCli
           ...(report.sessionId === undefined ? {} : { agent_session_id: report.sessionId }),
         },
         true,
-      )
-    },
-    reportSession(report) {
-      return enqueue(
+      ),
+    reportSession: (report) =>
+      enqueueClientReport(
+        state,
         'pane.report_agent_session',
         {
           agent_session_id: report.sessionId,
@@ -218,24 +263,23 @@ export function createHerdrClient(env: HerdrEnvironment = process.env): HerdrCli
           session_start_source: report.reason,
         },
         false,
-      )
-    },
-    reportMetadata(tokens) {
-      return enqueue(
+      ),
+    reportMetadata: (tokens) =>
+      enqueueClientReport(
+        state,
         'pane.report_metadata',
         {
           applies_to_source: HERDR_SOURCE,
           tokens: acceptedTokens(tokens),
         },
         false,
-      )
-    },
-    reportStateLabel(label) {
+      ),
+    reportStateLabel: (label) =>
       // Not coalescing on purpose: a coalescing entry supersedes every coalescing
       // one already queued, so a label riding that channel would silently drop a
-      // state report still waiting to be sent. The label is display-only and the
-      // queue is serial, so arrival order is all the ordering it needs.
-      return enqueue(
+      // state report still waiting to be sent.
+      enqueueClientReport(
+        state,
         'pane.report_metadata',
         {
           applies_to_source: HERDR_SOURCE,
@@ -244,28 +288,19 @@ export function createHerdrClient(env: HerdrEnvironment = process.env): HerdrCli
             : { state_labels: { [HERDR_STATES.blocked]: label } }),
         },
         false,
-      )
-    },
+      ),
     stop() {
-      // Nothing still waiting is sent once the pane stops being an agent: Herdr
-      // ignores the release of a pane nothing has claimed, so a report that
-      // landed after the release would claim the row back for a process on its
-      // way out. What is already on the wire is left to finish — the waiters
-      // hear about it when it does, not before.
-      closed = true
-      const discarded = queued
-      queued = []
+      // Nothing still waiting is sent once the pane stops being an agent.
+      state.closed = true
+      const discarded = state.queued
+      state.queued = []
       for (const entry of discarded) entry.settle(false)
     },
     async settle() {
-      // The wait ends when the transport itself is done, not when a timer says
-      // so: a report whose first attempt failed still has its retries to spend,
-      // and a release that ran between them would be answered as a pane with
-      // nothing to clear, leaving the row for that report to claim back. A
-      // report's own budget is what bounds this.
-      if (!pumping) return
+      // Wait until the transport drains all in-flight attempts before release.
+      if (!state.pumping) return
       await new Promise<void>((resolve) => {
-        waiters.push(resolve)
+        state.waiters.push(resolve)
       })
     },
   }

@@ -186,6 +186,25 @@ function colourFor(
   return { next: at + 1 }
 }
 
+/** Map single-parameter standard, bright, and default fg/bg SGR codes to updated style. */
+function applyBasicColourParam(style: TextStyle, param: number, color: ColourMode): TextStyle {
+  if (param >= FIRST_FG_SLOT && param <= LAST_FG_SLOT) {
+    return { ...style, fg: slotColour(param - FIRST_FG_SLOT, color, 'fg') }
+  }
+  if (param >= FIRST_BRIGHT_FG_SLOT && param <= LAST_BRIGHT_FG_SLOT) {
+    return { ...style, fg: slotColour(param - FIRST_BRIGHT_FG_SLOT + BRIGHT_OFFSET, color, 'fg') }
+  }
+  if (param === FG_DEFAULT) return { ...style, fg: undefined }
+  if (param >= FIRST_BG_SLOT && param <= LAST_BG_SLOT) {
+    return { ...style, bg: slotColour(param - FIRST_BG_SLOT, color, 'bg') }
+  }
+  if (param >= FIRST_BRIGHT_BG_SLOT && param <= LAST_BRIGHT_BG_SLOT) {
+    return { ...style, bg: slotColour(param - FIRST_BRIGHT_BG_SLOT + BRIGHT_OFFSET, color, 'bg') }
+  }
+  if (param === BG_DEFAULT) return { ...style, bg: undefined }
+  return style
+}
+
 /** Apply an SGR sequence to the state a cell is written with. */
 export function applySgr(
   style: TextStyle,
@@ -217,26 +236,11 @@ export function applySgr(
       const extended = colourFor(params, at, color)
       if (extended.next <= at) break
       // An unusable colour request returns to the element colour rather than retaining an earlier tool colour.
-      next =
-        extended.code === undefined
-          ? { ...next, ...(param === EXTENDED_FG ? { fg: undefined } : { bg: undefined }) }
-          : { ...next, ...(param === EXTENDED_FG ? { fg: extended.code } : { bg: extended.code }) }
+      next = { ...next, [param === EXTENDED_FG ? 'fg' : 'bg']: extended.code }
       at = extended.next
       continue
     }
-    if (param >= FIRST_FG_SLOT && param <= LAST_FG_SLOT) {
-      next = { ...next, fg: slotColour(param - FIRST_FG_SLOT, color, 'fg') }
-    } else if (param >= FIRST_BRIGHT_FG_SLOT && param <= LAST_BRIGHT_FG_SLOT) {
-      next = { ...next, fg: slotColour(param - FIRST_BRIGHT_FG_SLOT + BRIGHT_OFFSET, color, 'fg') }
-    } else if (param === FG_DEFAULT) {
-      next = { ...next, fg: undefined }
-    } else if (param >= FIRST_BG_SLOT && param <= LAST_BG_SLOT) {
-      next = { ...next, bg: slotColour(param - FIRST_BG_SLOT, color, 'bg') }
-    } else if (param >= FIRST_BRIGHT_BG_SLOT && param <= LAST_BRIGHT_BG_SLOT) {
-      next = { ...next, bg: slotColour(param - FIRST_BRIGHT_BG_SLOT + BRIGHT_OFFSET, color, 'bg') }
-    } else if (param === BG_DEFAULT) {
-      next = { ...next, bg: undefined }
-    }
+    next = applyBasicColourParam(next, param, color)
     at += 1
   }
   return next

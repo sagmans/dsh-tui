@@ -1,5 +1,6 @@
 import { clipVisibleGraphemes } from './terminal-text.ts'
 import type { CardRowClass } from './theme-tokens.ts'
+import { visitContentBlocks } from './transcript/message-content.ts'
 
 /** Keep call arguments beside the result because the tool's presenter needs both to interpret its output. */
 export interface ToolResultInput {
@@ -294,28 +295,15 @@ export function cardFromLines(
 
 /** Project text-bearing content for fallback cards without turning unknown or non-text payloads into display text. */
 export function contentLines(content: unknown): string[] {
-  if (!Array.isArray(content)) return []
   const lines: string[] = []
-  // Heap-backed iterators retain depth-first order without consuming the JavaScript call stack.
-  const pending: Array<Iterator<unknown>> = [content.values()]
-  for (let top = pending.at(-1); top !== undefined; top = pending.at(-1)) {
-    const item = top.next()
-    if (item.done) {
-      pending.pop()
-      continue
-    }
-    const block = item.value
-    if (typeof block !== 'object' || block === null) continue
-    const record = block as Record<string, unknown>
+  visitContentBlocks(content, (record) => {
     // Any block that carries text counts; a tool-result block also holds its
     // model-facing content one level deeper.
     // Tool output can exceed engine argument limits before card clipping; preserve its complete line count.
     if (typeof record.text === 'string') {
       for (const line of record.text.split('\n')) lines.push(line)
     }
-    if (Array.isArray(record.content)) {
-      pending.push(record.content.values())
-    }
-  }
+    return true
+  })
   return lines
 }

@@ -22,6 +22,31 @@ export interface MoshiReporter {
   dispose(): void
 }
 
+/** Deliver one bounded Moshi notice request without exposing errors or credentialed redirects. */
+async function postMoshiNotice(
+  token: string,
+  notice: Notice,
+  controller: AbortController,
+): Promise<void> {
+  const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
+  timeout.unref()
+  try {
+    const response = await fetch(WEBHOOK, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      // A redirect must not forward the notification credential elsewhere.
+      redirect: 'error',
+      signal: controller.signal,
+      body: JSON.stringify({ token, ...NOTICES[notice] }),
+    })
+    await response.body?.cancel()
+  } catch {
+    // Errors may contain credentials; neither terminal output nor session logs may receive them.
+  } finally {
+    clearTimeout(timeout)
+  }
+}
+
 /** Best-effort notifications must never hold the terminal or become an agent dependency. */
 export function createMoshiReporter(): MoshiReporter | undefined {
   const token = process.env[TOKEN_ENV]?.trim()
@@ -44,32 +69,13 @@ export function createMoshiReporter(): MoshiReporter | undefined {
     if (notice === undefined) return
     pending.delete(notice)
     sending = true
-    void deliver(notice)
-  }
-
-  const deliver = async (notice: Notice): Promise<void> => {
     const controller = new AbortController()
     activeRequest = controller
-    const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
-    timeout.unref()
-    try {
-      const response = await fetch(WEBHOOK, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        // A redirect must not forward the notification credential elsewhere.
-        redirect: 'error',
-        signal: controller.signal,
-        body: JSON.stringify({ token, ...NOTICES[notice] }),
-      })
-      await response.body?.cancel()
-    } catch {
-      // Errors may contain credentials; neither terminal output nor session logs may receive them.
-    } finally {
-      clearTimeout(timeout)
+    void postMoshiNotice(token, notice, controller).finally(() => {
       if (activeRequest === controller) activeRequest = undefined
       sending = false
       flush()
-    }
+    })
   }
 
   const enqueue = (notice: Notice): void => {

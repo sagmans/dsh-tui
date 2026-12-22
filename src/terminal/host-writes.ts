@@ -116,18 +116,8 @@ interface SurfaceCall {
   depth: number
 }
 
-/**
- * Mark every call on the terminal object as the surface's own, whatever method it is.
- *
- * A real terminal writes part of its protocol straight to the stream: the
- * keyboard-protocol query, the bracketed-paste toggle, and the cursor moves all
- * bypass the terminal's own `write`, so watching only `write` defers them to
- * release — after the screen is gone, where the shell answers a query the
- * surface no longer reads. A method that can suspend is left unmarked, because
- * the mark would outlive its synchronous call and let host output through while
- * it waits.
- */
-function markTerminalCalls(terminal: HostWritable, call: SurfaceCall): () => void {
+/** Walk the terminal prototype chain to find synchronous method keys that write to the TTY. */
+function collectCallableKeys(terminal: HostWritable): Set<string | symbol> {
   const keys = new Set<string | symbol>()
   for (
     let holder: object | null = terminal;
@@ -140,32 +130,56 @@ function markTerminalCalls(terminal: HostWritable, call: SurfaceCall): () => voi
       if (descriptor !== undefined && typeof descriptor.value === 'function') keys.add(key)
     }
   }
-  const own = new Map<string | symbol, PropertyDescriptor | undefined>()
-  for (const key of keys) {
-    const method = (terminal as unknown as Record<string | symbol, unknown>)[key]
-    if (
-      typeof method !== 'function' ||
-      Object.getPrototypeOf(method)?.constructor?.name !== 'Function'
-    )
-      continue
-    const before = Object.getOwnPropertyDescriptor(terminal, key)
-    if (before !== undefined && !before.configurable && !before.writable) continue
-    own.set(key, before)
-    const wrapped = function (this: unknown, ...args: unknown[]): unknown {
-      call.depth += 1
-      try {
-        return Reflect.apply(method, this, args)
-      } finally {
-        call.depth -= 1
-      }
+  return keys
+}
+
+/** Wrap one configurable synchronous method on the terminal so calls run inside the surface guard. */
+function wrapTerminalMethod(
+  terminal: HostWritable,
+  key: string | symbol,
+  call: SurfaceCall,
+  own: Map<string | symbol, PropertyDescriptor | undefined>,
+): void {
+  const method = (terminal as unknown as Record<string | symbol, unknown>)[key]
+  if (
+    typeof method !== 'function' ||
+    Object.getPrototypeOf(method)?.constructor?.name !== 'Function'
+  )
+    return
+  const before = Object.getOwnPropertyDescriptor(terminal, key)
+  if (before !== undefined && !before.configurable && !before.writable) return
+  own.set(key, before)
+  const wrapped = function (this: unknown, ...args: unknown[]): unknown {
+    call.depth += 1
+    try {
+      return Reflect.apply(method, this, args)
+    } finally {
+      call.depth -= 1
     }
-    Object.defineProperty(terminal, key, {
-      configurable: before?.configurable ?? true,
-      enumerable: before?.enumerable ?? false,
-      writable: before?.writable ?? true,
-      value: wrapped,
-    })
   }
+  Object.defineProperty(terminal, key, {
+    configurable: before?.configurable ?? true,
+    enumerable: before?.enumerable ?? false,
+    writable: before?.writable ?? true,
+    value: wrapped,
+  })
+}
+
+/**
+ * Mark every call on the terminal object as the surface's own, whatever method it is.
+ *
+ * A real terminal writes part of its protocol straight to the stream: the
+ * keyboard-protocol query, the bracketed-paste toggle, and the cursor moves all
+ * bypass the terminal's own `write`, so watching only `write` defers them to
+ * release — after the screen is gone, where the shell answers a query the
+ * surface no longer reads. A method that can suspend is left unmarked, because
+ * the mark would outlive its synchronous call and let host output through while
+ * it waits.
+ */
+function markTerminalCalls(terminal: HostWritable, call: SurfaceCall): () => void {
+  const keys = collectCallableKeys(terminal)
+  const own = new Map<string | symbol, PropertyDescriptor | undefined>()
+  for (const key of keys) wrapTerminalMethod(terminal, key, call, own)
   return () => {
     for (const [key, before] of own) {
       if (before === undefined)

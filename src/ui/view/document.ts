@@ -74,36 +74,16 @@ export class TranscriptDocument {
     const settled = this.context.model.settledCount()
     let clocked = false
     for (const [index, entry] of this.context.model.entries().entries()) {
-      const start = lines.length
-      const entryTag = this.context.entryTag(entry, tag)
       clocked ||= this.context.clocked(entry)
-      const local: ClickSpan[] = []
-      const copy: FrameRow[] = []
-      const rows: string[] = []
-      if (index >= settled) {
-        // Only the current live frame survives; obsolete streaming prefixes never enter the settled cache.
-        this.context.renderEntry(entry, rows, width, true, local, copy)
-        for (const row of copy) copied.push(row)
-      } else {
-        const cached = this.rows.lookup(entry, entryTag)
-        const saved = this.entrySpans.get(entry)
-        const savedCopy = this.entryCopy.get(entry)
-        if (cached !== undefined && saved !== undefined && savedCopy !== undefined) {
-          for (const row of cached) rows.push(row)
-          for (const span of saved) local.push(span)
-          for (const row of savedCopy) copied.push(row)
-        } else {
-          this.context.renderEntry(entry, rows, width, false, local, copy)
-          this.rows.store(entry, entryTag, rows)
-          this.entrySpans.set(entry, local)
-          this.entryCopy.set(entry, copy)
-          for (const row of copy) copied.push(row)
-        }
-      }
-      // Seam air changes row offsets, so hit spans follow placement rather than cached local coordinates.
-      const base = start - placeGap(lines, rows)
-      for (const span of local)
-        spans.push({ ...span, start: span.start + base, end: span.end + base })
+      this.appendEntryFrame({
+        entry,
+        width,
+        tag,
+        live: index >= settled,
+        lines,
+        spans,
+        copied,
+      })
     }
     this.clickSpans = spans
     this.copied = copied
@@ -111,6 +91,46 @@ export class TranscriptDocument {
     Object.freeze(lines)
     this.frame = { tag, revision, presentation, tick: clocked ? tick : undefined, lines }
     return lines
+  }
+
+  private appendEntryFrame(options: {
+    readonly entry: TranscriptEntry
+    readonly width: number
+    readonly tag: string
+    readonly live: boolean
+    readonly lines: string[]
+    readonly spans: ClickSpan[]
+    readonly copied: FrameRow[]
+  }): void {
+    const { entry, width, tag, live, lines, spans, copied } = options
+    const start = lines.length
+    const entryTag = this.context.entryTag(entry, tag)
+    const local: ClickSpan[] = []
+    const copy: FrameRow[] = []
+    const rows: string[] = []
+    if (live) {
+      // Only the current live frame survives; obsolete streaming prefixes never enter the settled cache.
+      this.context.renderEntry(entry, rows, width, true, local, copy)
+    } else {
+      const cached = this.rows.lookup(entry, entryTag)
+      const saved = this.entrySpans.get(entry)
+      const savedCopy = this.entryCopy.get(entry)
+      if (cached !== undefined && saved !== undefined && savedCopy !== undefined) {
+        rows.push(...cached)
+        local.push(...saved)
+        copy.push(...savedCopy)
+      } else {
+        this.context.renderEntry(entry, rows, width, false, local, copy)
+        this.rows.store(entry, entryTag, rows)
+        this.entrySpans.set(entry, local)
+        this.entryCopy.set(entry, copy)
+      }
+    }
+    for (const row of copy) copied.push(row)
+    // Seam air changes row offsets, so hit spans follow placement rather than cached local coordinates.
+    const base = start - placeGap(lines, rows)
+    for (const span of local)
+      spans.push({ ...span, start: span.start + base, end: span.end + base })
   }
 
   /** Frame metadata must remain paired with the retained rows, including live message copies. */

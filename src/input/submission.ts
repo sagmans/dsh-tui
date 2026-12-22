@@ -114,6 +114,52 @@ export const LOCAL_COMMAND_DESCRIPTIONS: Readonly<Record<string, string>> = {
   '/exit': 'leave and print the resume command',
 }
 
+/** Fixed zero-argument local slash commands mapped directly to their Submission kind. */
+const FIXED_SUBMISSIONS: Readonly<Record<string, Submission>> = {
+  '/quit': { kind: 'quit' },
+  '/exit': { kind: 'quit' },
+  '/clear': { kind: 'clear' },
+  '/help': { kind: 'help' },
+  '/resume': { kind: 'resume' },
+  '/status': { kind: 'status' },
+  '/undo': { kind: 'undo' },
+  '/redo': { kind: 'redo' },
+  '/todo': { kind: 'todo' },
+  '/copy': { kind: 'copy' },
+  '/reload': { kind: 'reload' },
+  '/stash-list': { kind: 'stash-list' },
+  '/stash-clear': { kind: 'stash-clear' },
+}
+
+/** Ordered argument-accepting slash commands preserving specific stash subcommands before /stash. */
+const PREFIX_SUBMISSIONS: readonly (readonly [string, (rest: string) => Submission])[] = [
+  ['/model', (argument) => ({ kind: 'model', argument })],
+  ['/preset', (argument) => ({ kind: 'preset', argument })],
+  ['/jobs', (argument) => ({ kind: 'jobs', argument })],
+  ['/rename', (title) => ({ kind: 'rename', title })],
+  ['/export', (path) => ({ kind: 'export', path })],
+  ['/subagents', (argument) => ({ kind: 'subagents', argument })],
+  ['/fork', (title) => ({ kind: 'fork', title })],
+  ['/theme', (argument) => ({ kind: 'theme', argument })],
+  ['/keys', (argument) => ({ kind: 'keys', argument })],
+  ['/history', (argument) => ({ kind: 'history', argument })],
+  ['/new', (title) => ({ kind: 'new', title })],
+  ['/stash-pop', (selector) => ({ kind: 'stash-pop', selector })],
+  ['/stash-apply', (selector) => ({ kind: 'stash-apply', selector })],
+  ['/stash-drop', (selector) => ({ kind: 'stash-drop', selector })],
+  ['/stash', (argument) => ({ kind: 'stash', argument })],
+]
+
+/** Match exact and space-delimited argument local slash commands via ordered builders. */
+function matchPrefixSubmission(trimmed: string): Submission | undefined {
+  for (const [command, build] of PREFIX_SUBMISSIONS) {
+    if (trimmed === command || trimmed.startsWith(`${command} `)) {
+      return build(trimmed.slice(command.length).trim())
+    }
+  }
+  return undefined
+}
+
 /**
  * Classify one submitted line.
  *
@@ -124,63 +170,10 @@ export const LOCAL_COMMAND_DESCRIPTIONS: Readonly<Record<string, string>> = {
 export function classifySubmission(text: string): Submission {
   const trimmed = text.trim()
   if (trimmed === '') return { kind: 'empty' }
-  if (trimmed === '/quit' || trimmed === '/exit') return { kind: 'quit' }
-  if (trimmed === '/clear') return { kind: 'clear' }
-  if (trimmed === '/help') return { kind: 'help' }
-  if (trimmed === '/resume') return { kind: 'resume' }
-  if (trimmed === '/status') return { kind: 'status' }
-  if (trimmed === '/model' || trimmed.startsWith('/model ')) {
-    return { kind: 'model', argument: trimmed.slice('/model'.length).trim() }
-  }
-  if (trimmed === '/preset' || trimmed.startsWith('/preset ')) {
-    return { kind: 'preset', argument: trimmed.slice('/preset'.length).trim() }
-  }
-  if (trimmed === '/jobs' || trimmed.startsWith('/jobs ')) {
-    return { kind: 'jobs', argument: trimmed.slice('/jobs'.length).trim() }
-  }
-  if (trimmed === '/rename' || trimmed.startsWith('/rename ')) {
-    return { kind: 'rename', title: trimmed.slice('/rename'.length).trim() }
-  }
-  if (trimmed === '/export' || trimmed.startsWith('/export ')) {
-    return { kind: 'export', path: trimmed.slice('/export'.length).trim() }
-  }
-  if (trimmed === '/subagents' || trimmed.startsWith('/subagents ')) {
-    return { kind: 'subagents', argument: trimmed.slice('/subagents'.length).trim() }
-  }
-  if (trimmed === '/fork' || trimmed.startsWith('/fork ')) {
-    return { kind: 'fork', title: trimmed.slice('/fork'.length).trim() }
-  }
-  if (trimmed === '/undo') return { kind: 'undo' }
-  if (trimmed === '/redo') return { kind: 'redo' }
-  if (trimmed === '/todo') return { kind: 'todo' }
-  if (trimmed === '/theme' || trimmed.startsWith('/theme ')) {
-    return { kind: 'theme', argument: trimmed.slice('/theme'.length).trim() }
-  }
-  if (trimmed === '/keys' || trimmed.startsWith('/keys ')) {
-    return { kind: 'keys', argument: trimmed.slice('/keys'.length).trim() }
-  }
-  if (trimmed === '/copy') return { kind: 'copy' }
-  if (trimmed === '/history' || trimmed.startsWith('/history ')) {
-    return { kind: 'history', argument: trimmed.slice('/history'.length).trim() }
-  }
-  if (trimmed === '/new' || trimmed.startsWith('/new ')) {
-    return { kind: 'new', title: trimmed.slice('/new'.length).trim() }
-  }
-  if (trimmed === '/reload') return { kind: 'reload' }
-  if (trimmed === '/stash-pop' || trimmed.startsWith('/stash-pop ')) {
-    return { kind: 'stash-pop', selector: trimmed.slice('/stash-pop'.length).trim() }
-  }
-  if (trimmed === '/stash-apply' || trimmed.startsWith('/stash-apply ')) {
-    return { kind: 'stash-apply', selector: trimmed.slice('/stash-apply'.length).trim() }
-  }
-  if (trimmed === '/stash-list') return { kind: 'stash-list' }
-  if (trimmed === '/stash-drop' || trimmed.startsWith('/stash-drop ')) {
-    return { kind: 'stash-drop', selector: trimmed.slice('/stash-drop'.length).trim() }
-  }
-  if (trimmed === '/stash-clear') return { kind: 'stash-clear' }
-  if (trimmed === '/stash' || trimmed.startsWith('/stash ')) {
-    return { kind: 'stash', argument: trimmed.slice('/stash'.length).trim() }
-  }
+  const fixed = FIXED_SUBMISSIONS[trimmed]
+  if (fixed !== undefined) return fixed
+  const prefixed = matchPrefixSubmission(trimmed)
+  if (prefixed !== undefined) return prefixed
   if (trimmed.startsWith('/')) {
     const [head = ''] = trimmed.slice(1).split(/\s+/u, 1)
     const name = head.toLowerCase()

@@ -76,7 +76,7 @@ export function parseModelArgument(
     const providersHint = names === '' ? '' : ` — providers: ${names}`
     return {
       kind: 'invalid',
-      reason: 'no route in use; say /model <provider>/' + trimmed + providersHint,
+      reason: `no route in use; say /model <provider>/${trimmed}${providersHint}`,
     }
   }
   return { kind: 'switch', choice: { provider: current.provider, model: trimmed } }

@@ -163,6 +163,115 @@ export function foldSimple(text: string): string {
   return folded
 }
 
+/** Find the earliest valid positions for each query code point, rejecting missing candidates cheaply. */
+function findEarliestPositions(query: Uint32Array, folded: Uint32Array): Int32Array | undefined {
+  const earliest = new Int32Array(query.length)
+  let searched = 0
+  for (let index = 0; index < query.length; index += 1) {
+    const character = query[index] ?? 0
+    const found = folded.indexOf(character, searched)
+    if (found < 0) return undefined
+    earliest[index] = found
+    searched = found + 1
+  }
+  return earliest
+}
+
+/** Seed row zero scores and run lengths for the opening character of the fragment. */
+function scoreOpeningRow(
+  firstCharacter: number,
+  text: PreparedText,
+  trackBest: boolean,
+): { readonly row: Int32Array; readonly runs: Int32Array; readonly best: number } {
+  const textLength = text.folded.length
+  const row = new Int32Array(textLength)
+  const runs = new Int32Array(textLength)
+  let best = 0
+  let running = 0
+  let inGap = false
+  for (let at = 0; at < textLength; at += 1) {
+    if (text.folded[at] === firstCharacter) {
+      running = SCORE_MATCH + (text.bonuses[at] ?? 0) * BONUS_FIRST_CHAR_MULTIPLIER
+      runs[at] = 1
+      inGap = false
+    } else {
+      running = Math.max(running + (inGap ? SCORE_GAP_EXTENSION : SCORE_GAP_START), 0)
+      inGap = true
+    }
+    row[at] = running
+    if (trackBest && running > best) best = running
+  }
+  return { row, runs, best }
+}
+
+/** Score a matched character position by weighing consecutive run bonuses against gap penalties. */
+function scoreMatchedCell(
+  text: PreparedText,
+  at: number,
+  previousRow: Int32Array,
+  previousRuns: Int32Array,
+  skipped: number,
+): { readonly matched: number; readonly consecutive: number } {
+  let matched = (previousRow[at - 1] ?? 0) + SCORE_MATCH
+  const bonus = text.bonuses[at] ?? 0
+  let consecutive = (previousRuns[at - 1] ?? 0) + 1
+  let credit = bonus
+  if (consecutive > 1) {
+    const chunkStart = text.bonuses[at - consecutive + 1] ?? 0
+    // A fresh word start inside a run is a new chunk, not a longer one.
+    if (bonus >= BONUS_BOUNDARY && bonus > chunkStart) {
+      consecutive = 1
+    } else {
+      credit = Math.max(bonus, BONUS_CONSECUTIVE, chunkStart)
+    }
+  }
+  // A losing match cannot pass consecutive credit into the next row:
+  // that would reward a run the retained alignment did not choose.
+  if (matched + credit < skipped) {
+    return { matched: matched + bonus, consecutive: 0 }
+  }
+  matched += credit
+  return { matched, consecutive }
+}
+
+/** Compute one dynamic-programming row and retain best score if evaluating the final query character. */
+function advanceAlignmentRow(
+  character: number,
+  text: PreparedText,
+  previousRow: Int32Array,
+  previousRuns: Int32Array,
+  from: number,
+  latest: number,
+): number {
+  const textLength = text.folded.length
+  const row = new Int32Array(textLength)
+  const runs = new Int32Array(textLength)
+  let left = 0
+  let inGap = false
+  let rowBest = 0
+  for (let at = from; at <= latest; at += 1) {
+    const skipped: number = left + (inGap ? SCORE_GAP_EXTENSION : SCORE_GAP_START)
+    let matched = 0
+    let consecutive = 0
+    if (text.folded[at] === character) {
+      const cell = scoreMatchedCell(text, at, previousRow, previousRuns, skipped)
+      matched = cell.matched
+      consecutive = cell.consecutive
+    }
+    runs[at] = consecutive
+    inGap = matched < skipped
+    const score = Math.max(matched, skipped, 0)
+    row[at] = score
+    left = score
+    if (score > rowBest) rowBest = score
+  }
+  // Retain only the previous score and run rows: the next recurrence needs
+  // those rows, not the full alignment table.
+  previousRow.set(row)
+  previousRuns.set(runs)
+  return rowBest
+}
+
 /**
  * The best reading of `needle` inside `haystack`, or undefined when its
  * characters do not all appear in order.
@@ -183,94 +292,27 @@ export function fuzzyScore(needle: string, haystack: string): number | undefined
   // cheap rejection: most candidates in a workspace do not contain the
   // fragment at all, and an alignment table for each would cost more than the
   // list of them is worth.
-  const earliest = new Int32Array(queryLength)
-  let searched = 0
-  for (let index = 0; index < queryLength; index += 1) {
-    const character = query[index] ?? 0
-    let found = -1
-    for (let at = searched; at < textLength; at += 1) {
-      if (text.folded[at] === character) {
-        found = at
-        break
-      }
-    }
-    if (found < 0) return undefined
-    earliest[index] = found
-    searched = found + 1
-  }
+  const earliest = findEarliestPositions(query, text.folded)
+  if (earliest === undefined) return undefined
+
   // The last place the fragment's final character appears: no alignment can
   // reach past it, so no row is scored there.
   const lastCharacter = query[queryLength - 1] ?? 0
   let latest = textLength - 1
   while (latest > 0 && text.folded[latest] !== lastCharacter) latest -= 1
 
-  // Row zero: the best score for the fragment's first character at each
-  // position, clamped at zero the way a local alignment is.
-  const previousRow = new Int32Array(textLength)
-  const previousRuns = new Int32Array(textLength)
-  let best = 0
-  let running = 0
-  let inGap = false
-  const firstCharacter = query[0] ?? 0
-  for (let at = 0; at < textLength; at += 1) {
-    if (text.folded[at] === firstCharacter) {
-      running = SCORE_MATCH + (text.bonuses[at] ?? 0) * BONUS_FIRST_CHAR_MULTIPLIER
-      previousRuns[at] = 1
-      inGap = false
-    } else {
-      running = Math.max(running + (inGap ? SCORE_GAP_EXTENSION : SCORE_GAP_START), 0)
-      inGap = true
-    }
-    previousRow[at] = running
-    if (queryLength === 1 && running > best) best = running
-  }
-
+  const opening = scoreOpeningRow(query[0] ?? 0, text, queryLength === 1)
+  let best = opening.best
   for (let index = 1; index < queryLength; index += 1) {
-    const row = new Int32Array(textLength)
-    const runs = new Int32Array(textLength)
-    const character = query[index] ?? 0
-    let left = 0
-    inGap = false
-    const from = earliest[index] ?? 0
-    for (let at = from; at <= latest; at += 1) {
-      const skipped: number = left + (inGap ? SCORE_GAP_EXTENSION : SCORE_GAP_START)
-      let matched = 0
-      let consecutive = 0
-      if (text.folded[at] === character) {
-        matched = (previousRow[at - 1] ?? 0) + SCORE_MATCH
-        const bonus = text.bonuses[at] ?? 0
-        consecutive = (previousRuns[at - 1] ?? 0) + 1
-        let credit = bonus
-        if (consecutive > 1) {
-          const chunkStart = text.bonuses[at - consecutive + 1] ?? 0
-          // A fresh word start inside a run is a new chunk, not a longer one.
-          if (bonus >= BONUS_BOUNDARY && bonus > chunkStart) {
-            consecutive = 1
-          } else {
-            credit = Math.max(bonus, BONUS_CONSECUTIVE, chunkStart)
-          }
-        }
-        // A losing match cannot pass consecutive credit into the next row:
-        // that would reward a run the retained alignment did not choose.
-        if (matched + credit < skipped) {
-          matched += bonus
-          consecutive = 0
-        } else {
-          matched += credit
-        }
-      }
-      runs[at] = consecutive
-      inGap = matched < skipped
-      const score = Math.max(matched, skipped, 0)
-      row[at] = score
-      left = score
-      if (index === queryLength - 1 && score > best) best = score
-    }
-    // Retain only the previous score and run rows: the next recurrence needs
-    // those rows, not the full alignment table.
-    previousRow.set(row)
-    previousRuns.set(runs)
+    const rowBest = advanceAlignmentRow(
+      query[index] ?? 0,
+      text,
+      opening.row,
+      opening.runs,
+      earliest[index] ?? 0,
+      latest,
+    )
+    if (index === queryLength - 1) best = rowBest
   }
-
   return best
 }

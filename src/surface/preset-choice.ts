@@ -100,162 +100,148 @@ const MODE_ARRIVAL_STEP_MS = 10
  * because swapping it would leave logged tool calls the new composition cannot
  * make — the same reason the harness refuses a switch once a turn has run.
  */
+interface PresetState {
+  seat: string | undefined
+  presetRows: readonly PresetSummary[]
+}
+
+async function whenRosterHasModes(roster: PresetRoster): Promise<void> {
+  const deadline = Date.now() + MODE_ARRIVAL_MS
+  while ((await roster.list()).length === 0 && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, MODE_ARRIVAL_STEP_MS))
+  }
+}
+
+async function resolveStoredPreset(
+  ports: PresetChoicePorts,
+  stored: string,
+): Promise<string | undefined> {
+  try {
+    return (await ports.agentPresets?.resolve(stored))?.id
+  } catch {
+    return undefined
+  }
+}
+
+async function resolvePresetForSession(
+  ports: PresetChoicePorts,
+  state: PresetState,
+  id: SessionId,
+  resume: boolean,
+  fork: ForkInheritance | undefined,
+): Promise<string | undefined> {
+  const roster = ports.agentPresets
+  const seatMode = (): string | undefined => state.seat ?? ports.agentPresets?.defaultId
+  if (roster === undefined) return undefined
+  if (fork !== undefined) return ports.livePreset(fork.from) ?? seatMode()
+  if (!resume) return seatMode()
+  const stored = await ports.storedPreset(id)
+  if (stored === undefined) return seatMode()
+  await whenRosterHasModes(roster)
+  const resolvedStored = await resolveStoredPreset(ports, stored)
+  if (resolvedStored === undefined) {
+    if (ports.requestedPreset !== undefined) return (await roster.resolve(ports.requestedPreset)).id
+    throw new Error(
+      `session ${id} runs mode "${stored}", which this roster no longer offers; name another with --preset`,
+    )
+  }
+  if (ports.requestedPreset !== undefined && ports.requestedPreset !== resolvedStored) {
+    throw new Error(
+      `session ${id} runs mode "${resolvedStored}", so --preset ${ports.requestedPreset} does not apply; /preset ${ports.requestedPreset} switches it before its first turn`,
+    )
+  }
+  return resolvedStored
+}
+
+async function applyChosenPreset(
+  ports: PresetChoicePorts,
+  state: PresetState,
+  id: string,
+): Promise<void> {
+  const roster = ports.agentPresets
+  const agent = ports.drivingAgent()
+  if (roster === undefined || agent === undefined) return
+  let chosen: string
+  try {
+    chosen = await roster.select(agent.agent, id)
+  } catch (error) {
+    ports.notice(failureNotice('could not switch the mode', error))
+    ports.render()
+    return
+  }
+  state.seat = chosen
+  try {
+    await ports.returnToDrivenSession()
+  } catch (error) {
+    ports.notice(
+      failureNotice(
+        `the mode switched to "${chosen}", but the return to the driven session failed`,
+        error,
+      ),
+    )
+  }
+  ports.render()
+}
+
 export function createPresetChoice(ports: PresetChoicePorts): PresetChoice {
   const requestedPreset = ports.requestedPreset
-
-  /** Reduce initially empty startup reads without waiting for every mode to register. */
-  const whenRosterHasModes = async (roster: PresetRoster): Promise<void> => {
-    const deadline = Date.now() + MODE_ARRIVAL_MS
-    while ((await roster.list()).length === 0 && Date.now() < deadline) {
-      await new Promise((resolve) => setTimeout(resolve, MODE_ARRIVAL_STEP_MS))
-    }
-  }
-
-  /**
-   * The mode a session the reader starts from here on joins.
-   *
-   * A launch flag seeds it and a successful switch updates it, so `/new` and
-   * `/fork` land in the mode the reader last chose; nothing is written to
-   * settings, because the mode of a session is not a property of the machine.
-   * Unset means nobody chose, which is where the roster's default applies.
-   */
-  let seat = requestedPreset
-
-  /**
-   * The mode a session takes its seat in: the reader's latest choice, or the
-   * roster's default read at this moment.
-   *
-   * The default cannot be captured when this row applies: it comes from the
-   * settings document, which may be read after that, so a captured copy would
-   * pin every later session to the mode the bundle happened to ship.
-   */
-  const seatMode = (): string | undefined => seat ?? ports.agentPresets?.defaultId
-
-  /** The roster as the picker paints it, refreshed when the picker opens. */
-  let presetRows: readonly PresetSummary[] = []
-
-  /** Choose the mode a session that has not started yet will run. */
+  const state: PresetState = { seat: requestedPreset, presetRows: [] }
+  const seatMode = (): string | undefined => state.seat ?? ports.agentPresets?.defaultId
   const askForPreset = async (
     roster: PresetRoster,
     currentId: string | undefined,
   ): Promise<string | undefined> => {
-    presetRows = await roster.list()
+    state.presetRows = await roster.list()
     return await ports.openPicker(
       new PresetPicker(
-        () => presetRows,
+        () => state.presetRows,
         () => currentId,
         ports.keymap,
       ),
     )
   }
-
-  /** Allow explicit recovery of an unresolvable stored mode without assuming failure proves removal. */
-  const resolveStored = async (stored: string): Promise<string | undefined> => {
-    try {
-      return (await ports.agentPresets?.resolve(stored))?.id
-    } catch {
-      return undefined
-    }
-  }
-
-  /**
-   * The mode one agent joins.
-   *
-   * A resumed session keeps the composition its own log recorded, because
-   * swapping it would leave logged tool calls the new composition cannot make —
-   * the same reason the harness refuses a switch once a turn has run. A session
-   * that recorded none, which is every session written before modes existed,
-   * takes the seat; a branch inherits the mode its parent is running.
-   */
-  const presetFor = async (
+  const presetFor = (
     id: SessionId,
     resume: boolean,
     fork: ForkInheritance | undefined,
-  ): Promise<string | undefined> => {
-    const roster = ports.agentPresets
-    if (roster === undefined) return undefined
-    if (fork !== undefined) return ports.livePreset(fork.from) ?? seatMode()
-    if (!resume) return seatMode()
-    const stored = await ports.storedPreset(id)
-    if (stored === undefined) return seatMode()
-    // Give concurrent mode registration a chance before resolving the
-    // stored composition; the first row does not prove this mode has arrived.
-    await whenRosterHasModes(roster)
-    const resolvedStored = await resolveStored(stored)
-    if (resolvedStored === undefined) {
-      // The recorded composition could not be resolved, whether missing or
-      // failing. Only an explicit launch choice permits a replacement here.
-      if (requestedPreset !== undefined) return (await roster.resolve(requestedPreset)).id
-      throw new Error(
-        `session ${id} runs mode "${stored}", which this roster no longer offers; name another with --preset`,
-      )
-    }
-    if (requestedPreset !== undefined && requestedPreset !== resolvedStored) {
-      throw new Error(
-        `session ${id} runs mode "${resolvedStored}", so --preset ${requestedPreset} does not apply; /preset ${requestedPreset} switches it before its first turn`,
-      )
-    }
-    return resolvedStored
-  }
-
-  /** Join this session to another mode and remember it for the next session. */
-  const applyPreset = async (id: string): Promise<void> => {
-    const roster = ports.agentPresets
-    const agent = ports.drivingAgent()
-    if (roster === undefined || agent === undefined) return
-    let chosen: string
-    try {
-      chosen = await roster.select(agent.agent, id)
-    } catch (error) {
-      ports.notice(failureNotice('could not switch the mode', error))
-      ports.render()
-      return
-    }
-    seat = chosen
-    // The durable selection is folded as a marker on the session it belongs
-    // to, so a reader watching a child has to come back to see it.
-    try {
-      await ports.returnToDrivenSession()
-    } catch (error) {
-      // The mode did move, so the notice has to say so: naming the switch here
-      // would send the reader hunting for a failure their next session already
-      // escaped.
-      ports.notice(
-        failureNotice(
-          `the mode switched to "${chosen}", but the return to the driven session failed`,
-          error,
-        ),
-      )
-    }
-    ports.render()
-  }
-
-  /**
-   * Show or choose the mode this session runs.
-   *
-   * The mode decides which tools, prompt sections, and skills exist at all, so
-   * it is fixed once a turn has run: the harness refuses the swap and this
-   * surface explains why rather than pretending otherwise. Before the first
-   * turn the switch is recorded in the log, which is what keeps the transcript
-   * honest about the composition later turns ran under.
-   */
-  const runPresetCommand = (argument: string): void => {
-    const roster = ports.agentPresets
-    if (roster === undefined) {
-      ports.notice('this profile has no agent roster, so there is no mode to choose')
-      ports.render()
-      return
-    }
-    const agent = ports.drivingAgent()
-    if (agent === undefined) {
-      ports.notice('the agent is still starting; try again in a moment')
-      ports.render()
-      return
-    }
-    const session = agent.agent.session
-    const current = roster.current(session)
-    const command = parsePresetArgument(argument)
-    if (command.kind === 'pick') {
+  ): Promise<string | undefined> => resolvePresetForSession(ports, state, id, resume, fork)
+  return {
+    presetFor,
+    validateLaunch: async (launch) => {
+      const roster = ports.agentPresets
+      if (requestedPreset !== undefined && roster !== undefined) {
+        await whenRosterHasModes(roster)
+        try {
+          state.seat = (await roster.resolve(requestedPreset)).id
+        } catch {
+          const offered = (await roster.list()).map((row) => row.id)
+          throw new Error(
+            `mode "${requestedPreset}" is not one this profile offers · modes: ${offered.length === 0 ? 'none' : offered.join(' · ')}`,
+          )
+        }
+      }
+      if (!launch.resumePicker) await presetFor(launch.sessionId, launch.resume, undefined)
+    },
+    runPresetCommand: (argument) => {
+      const roster = ports.agentPresets
+      if (roster === undefined) {
+        ports.notice('this profile has no agent roster, so there is no mode to choose')
+        ports.render()
+        return
+      }
+      const agent = ports.drivingAgent()
+      if (agent === undefined) {
+        ports.notice('the agent is still starting; try again in a moment')
+        ports.render()
+        return
+      }
+      const session = agent.agent.session
+      const current = roster.current(session)
+      const command = parsePresetArgument(argument)
+      if (command.kind !== 'pick') {
+        void applyChosenPreset(ports, state, command.id)
+        return
+      }
       if (roster.started(session)) {
         ports.notice(
           `this session runs ${current === undefined ? 'a mode' : `"${current}"`} and has already started, so its mode is fixed — /new starts a fresh session`,
@@ -264,45 +250,9 @@ export function createPresetChoice(ports: PresetChoicePorts): PresetChoice {
         return
       }
       void askForPreset(roster, current).then((picked) =>
-        picked === undefined ? undefined : applyPreset(picked),
+        picked === undefined ? undefined : applyChosenPreset(ports, state, picked),
       )
-      return
-    }
-    void applyPreset(command.id)
-  }
-
-  /**
-   * Resolve the mode named on the command line and refuse a launch that cannot
-   * run it.
-   *
-   * Raised while the launcher still owns the terminal, because the alternate
-   * screen closes over whatever was painted on it: a mode this roster does not
-   * offer has to be answered here rather than as a blank screen. The refusal names
-   * the modes that do exist, because the roster is the only place a reader can
-   * learn them before the surface is up.
-   */
-  const validateLaunch = async (launch: PresetLaunch): Promise<void> => {
-    const roster = ports.agentPresets
-    if (requestedPreset !== undefined && roster !== undefined) {
-      // Reduce the empty-roster startup race for a named mode. Another mode
-      // arriving first can still leave this name unresolved.
-      await whenRosterHasModes(roster)
-      try {
-        seat = (await roster.resolve(requestedPreset)).id
-      } catch {
-        const offered = (await roster.list()).map((row) => row.id)
-        throw new Error(
-          `mode "${requestedPreset}" is not one this profile offers · modes: ${offered.length === 0 ? 'none' : offered.join(' · ')}`,
-        )
-      }
-    }
-    if (!launch.resumePicker) await presetFor(launch.sessionId, launch.resume, undefined)
-  }
-
-  return {
-    presetFor,
-    validateLaunch,
-    runPresetCommand,
+    },
     currentSeat: seatMode,
   }
 }

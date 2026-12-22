@@ -51,35 +51,48 @@ const FRAME_REPORTER_FAILURE = 'frame error reporter failed'
 const NATIVE_ERROR_STACK = Object.getOwnPropertyDescriptor(new Error(), ERROR_STACK_FIELD)
 const RESTORE_SHELL = '\x1b[?1049l\x1b[0m\x1b[?7h\x1b[?25h'
 
+function hasCustomAccessor(error: Error, field: PropertyKey): boolean {
+  const descriptor = Object.getOwnPropertyDescriptor(error, field)
+  if (descriptor === undefined || (descriptor.get === undefined && descriptor.set === undefined)) {
+    return false
+  }
+  return !(
+    field === ERROR_STACK_FIELD &&
+    descriptor.get === NATIVE_ERROR_STACK?.get &&
+    descriptor.set === NATIVE_ERROR_STACK?.set
+  )
+}
+
+/** Collect Error metadata field values while rejecting custom accessors that may hide large closures. */
+function collectErrorValues(
+  error: Error,
+  initialBytes: number,
+): { readonly bytes: number; readonly values: unknown[] } | undefined {
+  let bytes = initialBytes
+  const values: unknown[] = []
+  // Retaining identity also retains every own metadata graph, not just the text Node prints.
+  for (const field of new Set<PropertyKey>([...WARNING_TEXT_FIELDS, ...Reflect.ownKeys(error)])) {
+    if (hasCustomAccessor(error, field)) return undefined
+    bytes += Buffer.byteLength(String(field))
+    values.push(Reflect.get(error, field))
+  }
+  return { bytes, values }
+}
+
 /** Budget standard warning text without replacing the producer's retained event identity. */
 function warningBytes(args: readonly unknown[]): number {
   let bytes = 0
   try {
     for (const argument of args) {
-      const values: unknown[] = []
+      let values: unknown[]
       if (argument instanceof Error) {
-        // Retaining identity also retains every own metadata graph, not just the text Node prints.
-        for (const field of new Set<PropertyKey>([
-          ...WARNING_TEXT_FIELDS,
-          ...Reflect.ownKeys(argument),
-        ])) {
-          const descriptor = Object.getOwnPropertyDescriptor(argument, field)
-          // Native lazy stacks preserve trace locations; custom accessors can hide an unbounded closure.
-          if (
-            descriptor !== undefined &&
-            (descriptor.get !== undefined || descriptor.set !== undefined) &&
-            !(
-              field === ERROR_STACK_FIELD &&
-              descriptor.get === NATIVE_ERROR_STACK?.get &&
-              descriptor.set === NATIVE_ERROR_STACK?.set
-            )
-          ) {
-            return HOST_WRITE_LIMIT + 1
-          }
-          bytes += Buffer.byteLength(String(field))
-          values.push(Reflect.get(argument, field))
-        }
-      } else values.push(argument)
+        const collected = collectErrorValues(argument, bytes)
+        if (collected === undefined) return HOST_WRITE_LIMIT + 1
+        bytes = collected.bytes
+        values = collected.values
+      } else {
+        values = [argument]
+      }
       for (const value of values) {
         if ((value !== null && typeof value === 'object') || typeof value === 'function')
           return HOST_WRITE_LIMIT + 1

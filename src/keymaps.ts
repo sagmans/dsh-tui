@@ -55,15 +55,9 @@ declare module '@deepseek-ai/cordis' {
   }
 }
 
-/** Validate before publication so a rejected registration cannot corrupt the active keyboard. */
-export function createKeymapRegistry(): KeymapRegistry {
-  const registrations = new Map<string, PluginAction>()
-  const followups = new Set<{ readonly handler: (ports: ActionPorts) => Promise<void> }>()
-  const observers = new Set<{
-    validate: (catalog: readonly Action[]) => void
-    changed: () => void
-  }>()
-  const catalog = (rows: ReadonlyMap<string, PluginAction> = registrations): readonly Action[] => [
+/** Merge built-in keymap actions with currently active plugin registrations. */
+function buildActionCatalog(rows: ReadonlyMap<string, PluginAction>): readonly Action[] {
+  return [
     ...ACTION_CATALOG,
     ...[...rows.values()].map((row) => ({
       id: row.id,
@@ -74,51 +68,73 @@ export function createKeymapRegistry(): KeymapRegistry {
       mayUnbind: true,
     })),
   ]
-  const publish = (rows: ReadonlyMap<string, PluginAction>): void => {
-    const actions = catalog(rows)
+}
+
+/** Normalize and validate an addon action before validating key bindings across observers. */
+function buildRegisteredAction(
+  action: PluginAction,
+  registrations: ReadonlyMap<string, PluginAction>,
+): PluginAction {
+  if (
+    !isPluginActionId(action.id) ||
+    !action.label.trim() ||
+    stripControlCharacters(action.label) !== action.label ||
+    !['chord', 'surface'].includes(action.layer) ||
+    typeof action.handler !== 'function' ||
+    (action.routeHint !== undefined && typeof action.routeHint !== 'function')
+  )
+    throw new Error(INVALID_ACTION)
+  if (registrations.has(action.id)) throw new Error(DUPLICATE)
+  const defaults = readKeys(
+    { ...action, defaultKeys: [], mayUseBare: action.layer === 'chord', mayUnbind: true },
+    action.defaultKeys,
+  )
+  return Object.freeze({ ...action, defaultKeys: Object.freeze([...defaults]) })
+}
+
+/** Collect sanitized footer route hints from active registrations without leaking addon failures. */
+function collectRouteHints(
+  registrations: ReadonlyMap<string, PluginAction>,
+  route: NonNullable<ActionPorts['route']>,
+): readonly string[] {
+  const hints: string[] = []
+  for (const action of [...registrations.values()]) {
+    if (registrations.get(action.id) !== action) continue
+    try {
+      const hint = action.routeHint?.(route)
+      if (typeof hint === 'string' && hint.trim() && stripControlCharacters(hint) === hint)
+        hints.push(hint.trim())
+    } catch {
+      // An optional addon cannot break a repaint or expose private failure details.
+    }
+  }
+  return hints
+}
+
+/** Validate before publication so a rejected registration cannot corrupt the active keyboard. */
+export function createKeymapRegistry(): KeymapRegistry {
+  const registrations = new Map<string, PluginAction>()
+  const followups = new Set<{ readonly handler: (ports: ActionPorts) => Promise<void> }>()
+  const observers = new Set<{
+    validate: (catalog: readonly Action[]) => void
+    changed: () => void
+  }>()
+  const validateActions = (actions: readonly Action[]): void => {
     if (observers.size === 0) resolveKeymap({}, actions)
     for (const observer of observers) observer.validate(actions)
+  }
+  const publish = (rows: ReadonlyMap<string, PluginAction>): void => {
+    validateActions(buildActionCatalog(rows))
     registrations.clear()
     for (const [id, row] of rows) registrations.set(id, row)
     for (const observer of observers) observer.changed()
   }
   return {
-    catalog,
-    routeHints: (route) => {
-      const hints: string[] = []
-      for (const action of [...registrations.values()]) {
-        if (registrations.get(action.id) !== action) continue
-        try {
-          const hint = action.routeHint?.(route)
-          if (typeof hint === 'string' && hint.trim() && stripControlCharacters(hint) === hint)
-            hints.push(hint.trim())
-        } catch {
-          // An optional addon cannot break a repaint or expose private failure details.
-        }
-      }
-      return hints
-    },
+    catalog: () => buildActionCatalog(registrations),
+    routeHints: (route) => collectRouteHints(registrations, route),
     register: (owner, action) => {
-      if (
-        !isPluginActionId(action.id) ||
-        !action.label.trim() ||
-        stripControlCharacters(action.label) !== action.label ||
-        !['chord', 'surface'].includes(action.layer) ||
-        typeof action.handler !== 'function' ||
-        (action.routeHint !== undefined && typeof action.routeHint !== 'function')
-      )
-        throw new Error(INVALID_ACTION)
-      if (registrations.has(action.id)) throw new Error(DUPLICATE)
-      const defaults = readKeys(
-        { ...action, defaultKeys: [], mayUseBare: action.layer === 'chord', mayUnbind: true },
-        action.defaultKeys,
-      )
-      const row = Object.freeze({ ...action, defaultKeys: Object.freeze([...defaults]) })
-      const next = new Map(registrations).set(row.id, row)
-      // Validate synchronously even when an owner defers effect installation.
-      const actions = catalog(next)
-      if (observers.size === 0) resolveKeymap({}, actions)
-      for (const observer of observers) observer.validate(actions)
+      const row = buildRegisteredAction(action, registrations)
+      validateActions(buildActionCatalog(new Map(registrations).set(row.id, row)))
       return owner.effect(() => {
         if (registrations.has(row.id)) throw new Error(DUPLICATE)
         publish(new Map(registrations).set(row.id, row))
@@ -151,7 +167,7 @@ export function createKeymapRegistry(): KeymapRegistry {
         if (followups.has(registration)) await registration.handler(ports)
     },
     observe: (validate, changed) => {
-      validate(catalog())
+      validate(buildActionCatalog(registrations))
       const observer = { validate, changed }
       observers.add(observer)
       return () => {

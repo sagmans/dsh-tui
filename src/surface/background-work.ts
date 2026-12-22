@@ -18,6 +18,7 @@ import {
   resolveRun,
   SubagentRoster,
 } from '../subagents.ts'
+import { listenForSurfaceEvent } from './events.ts'
 
 /** Guard optional lifecycle metadata reads against non-object payloads; the roster validates identifiers separately. */
 function asRecord(value: unknown): Record<string, unknown> | undefined {
@@ -228,20 +229,6 @@ export function createBackgroundWork(ctx: Context, ports: BackgroundWorkPorts): 
     }
   }
 
-  /**
-   * Subagent lifecycle arrives as a service event rather than a session event,
-   * so it is decoration in the transcript: the parent's durable catalog
-   * carries the child's task. The name is cast so a rename in the
-   * harness cannot break compilation of this surface.
-   */
-  const listenFor = (name: string, handler: (...args: readonly unknown[]) => void): (() => void) =>
-    (
-      ctx.on as unknown as (
-        event: string,
-        listener: (...args: readonly unknown[]) => void,
-      ) => () => void
-    )(name, handler)
-
   return {
     roster,
     jobs: () => jobs,
@@ -257,7 +244,7 @@ export function createBackgroundWork(ctx: Context, ports: BackgroundWorkPorts): 
     runSubagentsCommand,
     runJobsCommand,
     subagentListeners: () => [
-      listenFor('subagent/start', (info) => {
+      listenForSurfaceEvent(ctx, 'subagent/start', (info) => {
         roster.start(info)
         reportBackground()
         const record = asRecord(info)
@@ -266,7 +253,7 @@ export function createBackgroundWork(ctx: Context, ports: BackgroundWorkPorts): 
         ports.marker(`subagent ${provider} started${id === '' ? '' : ` · ${id}`}`)
         ports.render()
       }),
-      listenFor('subagent/end', (info) => {
+      listenForSurfaceEvent(ctx, 'subagent/end', (info) => {
         roster.end(info)
         reportBackground()
         const record = asRecord(info)

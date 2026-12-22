@@ -139,6 +139,48 @@ function isCsiFinal(code: number): boolean {
   return code >= CSI_FINAL_FIRST && code <= CSI_FINAL_LAST
 }
 
+/** Scan a CSI sequence after `ESC [` into an SGR token, consumed sequence, or incomplete tail. */
+function readCsiEscape(raw: string, at: number): Piece {
+  let end = at + 2
+  while (end < raw.length) {
+    const code = raw.charCodeAt(end)
+    if (isCsiFinal(code)) {
+      const source = raw.slice(at, end + 1)
+      if (raw[end] === SGR_FINAL) {
+        const params = parseSgrParams(source.slice(2, -1))
+        if (params !== undefined) return { token: { kind: 'sgr', params }, raw: source }
+      }
+      return { token: { kind: 'consumed' }, raw: source }
+    }
+    if (
+      code > CSI_PARAMETER_LAST &&
+      (code < CSI_INTERMEDIATE_FIRST || code > CSI_INTERMEDIATE_LAST)
+    ) {
+      // A byte outside the CSI grammar ends the sequence as malformed; the
+      // sequence is consumed so its bytes cannot be drawn as text.
+      return { token: { kind: 'consumed' }, raw: raw.slice(at, end) }
+    }
+    end += 1
+  }
+  return { token: { kind: 'incomplete' }, raw: raw.slice(at) }
+}
+
+/** Scan an OSC or string escape sequence up to BEL, CAN/SUB abort, or ST terminator. */
+function readStringEscape(raw: string, at: number): Piece {
+  let end = at + 2
+  while (end < raw.length) {
+    const current = raw[end]
+    if (current === STRING_END || current === STRING_CANCEL || current === STRING_SUBSTITUTE) {
+      return { token: { kind: 'consumed' }, raw: raw.slice(at, end + 1) }
+    }
+    if (current === ESC && raw[end + 1] === '\\') {
+      return { token: { kind: 'consumed' }, raw: raw.slice(at, end + 2) }
+    }
+    end += 1
+  }
+  return { token: { kind: 'incomplete' }, raw: raw.slice(at) }
+}
+
 /**
  * Read one escape sequence at `at`.
  *
@@ -150,41 +192,9 @@ function isCsiFinal(code: number): boolean {
 function readEscape(raw: string, at: number): Piece | undefined {
   const introducer = raw[at + 1]
   if (introducer === undefined) return undefined
-  if (introducer === '[') {
-    let end = at + 2
-    while (end < raw.length) {
-      const code = raw.charCodeAt(end)
-      if (isCsiFinal(code)) {
-        const source = raw.slice(at, end + 1)
-        if (raw[end] === SGR_FINAL) {
-          const params = parseSgrParams(source.slice(2, -1))
-          if (params !== undefined) return { token: { kind: 'sgr', params }, raw: source }
-        }
-        return { token: { kind: 'consumed' }, raw: source }
-      }
-      if (
-        code > CSI_PARAMETER_LAST &&
-        (code < CSI_INTERMEDIATE_FIRST || code > CSI_INTERMEDIATE_LAST)
-      ) {
-        // A byte outside the CSI grammar ends the sequence as malformed; the
-        // sequence is consumed so its bytes cannot be drawn as text.
-        return { token: { kind: 'consumed' }, raw: raw.slice(at, end) }
-      }
-      end += 1
-    }
-    return { token: { kind: 'incomplete' }, raw: raw.slice(at) }
-  }
+  if (introducer === '[') return readCsiEscape(raw, at)
   if (introducer === OSC_INTRODUCER || STRING_INTRODUCERS.has(introducer)) {
-    let end = at + 2
-    while (end < raw.length) {
-      if (raw[end] === STRING_END || raw[end] === STRING_CANCEL || raw[end] === STRING_SUBSTITUTE) {
-        return { token: { kind: 'consumed' }, raw: raw.slice(at, end + 1) }
-      }
-      if (raw[end] === ESC && raw[end + 1] === '\\')
-        return { token: { kind: 'consumed' }, raw: raw.slice(at, end + 2) }
-      end += 1
-    }
-    return { token: { kind: 'incomplete' }, raw: raw.slice(at) }
+    return readStringEscape(raw, at)
   }
   const code = raw.charCodeAt(at + 1)
   if (code >= ESCAPE_FINAL_FIRST && code <= CSI_FINAL_LAST) {

@@ -16,29 +16,24 @@ import {
   resolveKeymap,
 } from './input/actions.ts'
 import { DEFAULT_PREFIX_KEYS, DEFAULT_PREFIX_WINDOW_S } from './input/keymap.ts'
-import { isActionId, KeymapSectionSchema } from './input/keymap-settings.ts'
+import { KeymapSectionSchema } from './input/keymap-settings.ts'
 import { DEFAULT_SPACING, parseSpacing, type Spacing } from './spacing.ts'
 import { DEFAULT_PALETTE } from './theme-defaults.ts'
 import { DEFAULT_THEME, type LoadedTheme, type ThemeLibrary } from './theme-files.ts'
+import { asRecord, PaletteSchema, TokensSchema } from './theme-schema.ts'
 import {
-  asRecord,
-  PALETTE_NAME_SET,
-  PaletteSchema,
-  TOKEN_NAME_SET,
-  TokensSchema,
-} from './theme-schema.ts'
+  parseTools,
+  rejectUnknownKeys,
+  TUI_SETTINGS_NAMESPACE,
+  writtenKeysOf,
+  writtenPaletteOf,
+  writtenTokensOf,
+} from './theme-settings-validation.ts'
 import type { PaletteName, StyleSpec, ThemedSpecs, TuiToken } from './theme-tokens.ts'
-import {
-  TOOL_DISPLAY_LIMITS,
-  TOOL_OUTPUT_DISPLAYS,
-  type ToolDisplayTable,
-  type ToolOutputDisplay,
-  toolDisplayTable,
-  type WrittenToolDisplay,
-} from './tool-display.ts'
+import { type ToolDisplayTable, toolDisplayTable } from './tool-display.ts'
 
 /** Settings namespace owned by the terminal surface. */
-export const TUI_SETTINGS_NAMESPACE = 'dsh-tui'
+export { TUI_SETTINGS_NAMESPACE }
 
 /** How nested PTC calls draw: nothing beyond the card, or one indented line per dispatched call. */
 type SubCallDisplay = 'collapsed' | 'inline'
@@ -71,9 +66,6 @@ const MAX_PREFIX_WINDOW_S = 60
  */
 const DEFAULT_HISTORY_ENABLED = true
 const DEFAULT_HISTORY_GHOST = true
-
-/** The history keys, declared once so a typo is refused by name. */
-const HISTORY_KEYS = new Set(['enabled', 'ghost', 'maxEntries'])
 
 /** Live Config reuses this limit, so both surfaces refuse the same history sizes. */
 export const HistoryMaxEntriesSchema = z
@@ -146,153 +138,6 @@ export const TuiSettingsSchema = SECTION
 /** Live Config mirrors these fields; sharing the record keeps the two field lists identical. */
 export const TuiSettingsFields = SECTION_FIELDS
 
-/** The section's own keys: schemastery keeps what it does not declare, so a misspelling has to be refused here. */
-const SECTION_KEYS = new Set([
-  'theme',
-  'palette',
-  'tokens',
-  'subcalls',
-  'mermaid',
-  'prefix',
-  'prefixWindow',
-  'keys',
-  'history',
-  'tools',
-  'spacing',
-])
-
-/** The fields one tool's row may carry, for the same reason the section's own keys are spelled out. */
-const TOOL_FIELDS = new Set(['collapsed', 'output', 'tail'])
-
-/**
- * Validate the raw section, refusing a name the surface does not have.
- *
- * Schemastery's object schema ignores undeclared keys, so a misspelled token,
- * palette entry, or key would otherwise parse cleanly and do nothing at all —
- * the one outcome a reader could not debug from the screen. Every level is
- * therefore checked against its declared names before validation.
- */
-function rejectUnknownKeys(raw: unknown): void {
-  const section = asRecord(raw)
-  if (section === undefined) return
-  const unknownKeys = Object.keys(section).filter((name) => !SECTION_KEYS.has(name))
-  if (unknownKeys.length > 0) {
-    throw new Error(
-      `unknown ${TUI_SETTINGS_NAMESPACE} key${unknownKeys.length === 1 ? '' : 's'}: ${unknownKeys.join(', ')}`,
-    )
-  }
-  const unknownTokens = Object.keys(asRecord(section.tokens) ?? {}).filter(
-    (name) => !TOKEN_NAME_SET.has(name),
-  )
-  if (unknownTokens.length > 0) {
-    throw new Error(
-      `unknown ${TUI_SETTINGS_NAMESPACE} token${unknownTokens.length === 1 ? '' : 's'}: ${unknownTokens.join(', ')}`,
-    )
-  }
-  const unknownPalette = Object.keys(asRecord(section.palette) ?? {}).filter(
-    (name) => !PALETTE_NAME_SET.has(name),
-  )
-  if (unknownPalette.length > 0) {
-    throw new Error(
-      `unknown ${TUI_SETTINGS_NAMESPACE} palette entr${unknownPalette.length === 1 ? 'y' : 'ies'}: ${unknownPalette.join(', ')}`,
-    )
-  }
-  const unknownActions = Object.keys(asRecord(section.keys) ?? {}).filter(
-    (name) => !isActionId(name),
-  )
-  if (unknownActions.length > 0) {
-    throw new Error(
-      `unknown ${TUI_SETTINGS_NAMESPACE} key action${unknownActions.length === 1 ? '' : 's'}: ${unknownActions.join(', ')}`,
-    )
-  }
-  const unknownHistory = Object.keys(asRecord(section.history) ?? {}).filter(
-    (name) => !HISTORY_KEYS.has(name),
-  )
-  if (unknownHistory.length > 0) {
-    throw new Error(
-      'unknown ' +
-        TUI_SETTINGS_NAMESPACE +
-        ' history key' +
-        (unknownHistory.length === 1 ? '' : 's') +
-        ': ' +
-        unknownHistory.join(', '),
-    )
-  }
-  const unknownToolFields = Object.entries(asRecord(section.tools) ?? {}).flatMap(([tool, spec]) =>
-    Object.keys(asRecord(spec) ?? {})
-      .filter((field) => !TOOL_FIELDS.has(field))
-      .map((field) => `${tool}.${field}`),
-  )
-  if (unknownToolFields.length > 0) {
-    throw new Error(
-      'unknown ' +
-        TUI_SETTINGS_NAMESPACE +
-        ' tool field' +
-        (unknownToolFields.length === 1 ? '' : 's') +
-        ': ' +
-        unknownToolFields.join(', '),
-    )
-  }
-}
-
-/**
- * Validate tool rows before merging: the open-ended tools schema cannot enforce their field types.
- * These validators keep display policies supported and tail counts within the card detail limit.
- */
-function toolFlag(value: unknown, field: string): boolean {
-  if (typeof value !== 'boolean') throw new Error(`${field} must be a boolean`)
-  return value
-}
-
-function toolInteger(
-  value: unknown,
-  field: string,
-  bounds: { readonly min: number; readonly max: number },
-): number {
-  if (
-    typeof value !== 'number' ||
-    !Number.isSafeInteger(value) ||
-    value < bounds.min ||
-    value > bounds.max
-  ) {
-    throw new Error(`${field} must be an integer between ${bounds.min} and ${bounds.max}`)
-  }
-  return value
-}
-
-function toolOutput(value: unknown, field: string): ToolOutputDisplay {
-  if (typeof value !== 'string' || !(TOOL_OUTPUT_DISPLAYS as readonly string[]).includes(value)) {
-    throw new Error(`${field} must be one of: ${TOOL_OUTPUT_DISPLAYS.join(', ')}`)
-  }
-  return value as ToolOutputDisplay
-}
-
-/**
- * The `tools:` block as the reader wrote it.
- *
- * The reserved `default` row and every tool name are the same shape, so they
- * are validated the same way; a name nothing declares is inert rather than an
- * error, because the surface cannot know which tools a profile mounts.
- */
-function parseTools(raw: unknown): Record<string, WrittenToolDisplay> {
-  if (raw !== undefined && asRecord(raw) === undefined)
-    throw new Error('tools must be a mapping of display fields')
-  const block = asRecord(raw) ?? {}
-  const specs: Record<string, WrittenToolDisplay> = {}
-  for (const [tool, value] of Object.entries(block)) {
-    const spec = asRecord(value)
-    if (spec === undefined) throw new Error(`tools.${tool} must be a mapping of display fields`)
-    const written: WrittenToolDisplay = {}
-    if (spec.collapsed !== undefined)
-      written.collapsed = toolFlag(spec.collapsed, `tools.${tool}.collapsed`)
-    if (spec.output !== undefined) written.output = toolOutput(spec.output, `tools.${tool}.output`)
-    if (spec.tail !== undefined)
-      written.tail = toolInteger(spec.tail, `tools.${tool}.tail`, TOOL_DISPLAY_LIMITS.tail)
-    specs[tool] = written
-  }
-  return specs
-}
-
 /** What the schema hands back: every field filled, so validation can see a whole section. */
 interface ParsedSection {
   theme: string | undefined
@@ -304,65 +149,6 @@ interface ParsedSection {
   prefixWindow: number
   keys: Record<string, KeyListValue>
   history: HistorySettings
-}
-
-/**
- * Only what the reader actually wrote is an override: the schema fills every
- * field so validation can see a whole section, but returning those fills would
- * turn a one-line override into a table of empty entries.
- */
-function writtenPaletteOf(
-  section: Record<string, unknown>,
-  parsed: Record<PaletteName, string>,
-): Record<string, string> {
-  const palette: Record<string, string> = {}
-  for (const [name, value] of Object.entries(asRecord(section.palette) ?? {})) {
-    // Omit shipped palette values so schema fills do not shadow a named theme.
-    // This also omits an explicit value equal to the shipped one; this filter
-    // cannot distinguish that choice from a registration fill.
-    if (value === undefined || value === DEFAULT_PALETTE[name as PaletteName]) continue
-    palette[name] = parsed[name as PaletteName]
-  }
-  return palette
-}
-
-/** The tokens the reader wrote, without the empty specs the schema fills in. */
-function writtenTokensOf(
-  section: Record<string, unknown>,
-  parsed: Record<string, StyleSpec>,
-): Record<string, StyleSpec> {
-  const tokens: Record<string, StyleSpec> = {}
-  for (const [name, value] of Object.entries(asRecord(section.tokens) ?? {})) {
-    // A registered scope hands back every key the schema declares, with an
-    // empty spec for the ones nobody wrote. An empty spec cannot change an
-    // appearance, so keeping it would let the schema's own fill-in shadow the
-    // shipped default and report every element as overridden.
-    if (value === undefined || !hasAnyField(parsed[name])) continue
-    tokens[name] = parsed[name] ?? {}
-  }
-  return tokens
-}
-
-/** The key overrides the reader wrote, with the old prefix spelling folded in. */
-function writtenKeysOf(
-  section: Record<string, unknown>,
-  parsed: ParsedSection,
-): Record<string, KeyListValue> {
-  const writtenKeys = asRecord(section.keys) ?? {}
-  // The old spelling and the map set the same key; accepting both would make
-  // the document mean two things at once.
-  if (section.prefix !== undefined && writtenKeys['chord.prefix'] !== undefined) {
-    throw new Error('prefix and keys.chord.prefix set the same key; write keys.chord.prefix alone')
-  }
-  // Only what the reader wrote reaches the map: the schema fills every action so
-  // validation can see a whole section, and a fill-in would report every action
-  // as overridden.
-  const overrides: Record<string, KeyListValue> = {}
-  for (const [id, value] of Object.entries(parsed.keys)) {
-    if (value !== undefined) overrides[id] = value
-  }
-  if (parsed.prefix !== undefined) overrides['chord.prefix'] = parsed.prefix
-  return overrides
 }
 
 /** The reader-facing shape of the `dsh-tui:` section. */
@@ -394,12 +180,6 @@ function parseSettings(raw: unknown): TuiSettings {
     keymap,
     history: parsed.history,
   }
-}
-
-/** Whether a resolved spec actually asks for anything. */
-function hasAnyField(spec: StyleSpec | undefined): boolean {
-  if (spec === undefined) return false
-  return Object.values(spec).some((value) => value !== undefined)
 }
 
 /** The prompt-history affordances and the size the reader allows. */

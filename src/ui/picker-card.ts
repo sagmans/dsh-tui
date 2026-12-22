@@ -37,16 +37,13 @@ function pushWrapped(
   })
 }
 
-/**
- * The rows a list draws, wherever it is drawn.
- *
- * One renderer for the card, so the list at the end of the transcript and the
- * box over it cannot drift apart: a field added to a card reaches both at once.
- * The width is the room the rows themselves have, which is what a frame around
- * them narrows before it is asked for.
- */
-export function pickerCardLines(picker: PickerCard, width: number, theme: TuiTheme): string[] {
-  const lines: string[] = []
+/** Push the optional heading, explanatory note, and active filter header lines. */
+function pushPickerHeader(
+  lines: string[],
+  picker: PickerCard,
+  width: number,
+  theme: TuiTheme,
+): void {
   if (theme.visible('picker.title')) {
     const glyph = theme.glyph('picker.glyph')
     const lead = glyph === '' ? '' : `${glyph} `
@@ -73,6 +70,10 @@ export function pickerCardLines(picker: PickerCard, width: number, theme: TuiThe
       ),
     )
   }
+}
+
+/** Push windowed picker rows along with scroll overflow indicators and exit hints. */
+function pushPickerRows(lines: string[], picker: PickerCard, width: number, theme: TuiTheme): void {
   if (picker.above > 0 && theme.visible('picker.scrollNewer')) {
     lines.push(
       theme.style(
@@ -112,6 +113,20 @@ export function pickerCardLines(picker: PickerCard, width: number, theme: TuiThe
     // wrapping cannot preserve it when the overlay clips excess height.
     pushWrapped(lines, picker.hint, width, ROW_INDENT, 'picker.hint', theme)
   }
+}
+
+/**
+ * The rows a list draws, wherever it is drawn.
+ *
+ * One renderer for the card, so the list at the end of the transcript and the
+ * box over it cannot drift apart: a field added to a card reaches both at once.
+ * The width is the room the rows themselves have, which is what a frame around
+ * them narrows before it is asked for.
+ */
+export function pickerCardLines(picker: PickerCard, width: number, theme: TuiTheme): string[] {
+  const lines: string[] = []
+  pushPickerHeader(lines, picker, width, theme)
+  pushPickerRows(lines, picker, width, theme)
   return lines
 }
 
