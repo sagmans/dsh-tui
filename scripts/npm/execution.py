@@ -5,7 +5,7 @@ import os
 import pty
 import re
 import shlex
-import subprocess
+import subprocess  # nosec B404  # explicit argv invocations without shell=True
 import sys
 import time
 from pathlib import Path
@@ -65,7 +65,9 @@ def run(command, *, data=None, check=True, tty=False):
         result = _run_in_pty(command)
     else:
         # Fixed argument list without a shell; callers pass explicit binaries and validated flags.
-        result = subprocess.run(command, input=data, text=True, capture_output=True, check=False)  # noqa: S603
+        result = subprocess.run(  # noqa: S603  # nosec B603  # explicit argv
+            command, input=data, text=True, capture_output=True, check=False
+        )
     if check and result.returncode != 0:
         raise ReadFailure(f"{Path(command[0]).name} read failed; inspect authentication and service status privately")
     return result
@@ -80,7 +82,9 @@ def _run_in_pty(command):
         try:
             # Keep npm outside the caller's terminal session while supplying its authentication terminal explicitly.
             # Fixed argument list without a shell; callers pass explicit binaries and validated flags.
-            process = subprocess.Popen(command, stdin=slave, stdout=slave, stderr=slave, start_new_session=True)  # noqa: S603
+            process = subprocess.Popen(  # noqa: S603  # nosec B603  # explicit argv
+                command, stdin=slave, stdout=slave, stderr=slave, start_new_session=True
+            )
         finally:
             # A parent-held slave would keep the master open after npm exits.
             os.close(slave)
@@ -123,7 +127,13 @@ def _answer_prompt(master):
     return True
 
 
-def read_with_retry(operation, *, attempts=READ_ATTEMPTS, backoff=READ_BACKOFF_SECONDS, cap=READ_BACKOFF_CAP_SECONDS):
+def read_with_retry(
+    operation,
+    *,
+    attempts=READ_ATTEMPTS,
+    backoff: float = READ_BACKOFF_SECONDS,
+    cap: float = READ_BACKOFF_CAP_SECONDS,
+):
     """Retry a read that did not complete; a registry read can trail a completed write.
 
     Checked nonzero CLI exits are retryable, not just transport failures. Successfully read metadata
@@ -154,5 +164,7 @@ def mutate(action, command, *, data=None):
         return
     # Inherited streams keep npm's interactive 2FA usable; callers must not record secrets.
     # Fixed argument list without a shell; callers pass explicit binaries and validated flags.
-    result = subprocess.run(command, input=data, text=True, check=False)  # noqa: S603
+    result = subprocess.run(  # noqa: S603  # nosec B603  # explicit argv
+        command, input=data, text=True, check=False
+    )
     require(result.returncode == 0, "mutation failed or outcome unknown; inspect remote state before any retry")

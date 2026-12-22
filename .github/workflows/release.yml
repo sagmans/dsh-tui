@@ -12,6 +12,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
 # pnpm can link a skipped optional package to the project root with the isolated
 # layout, so npm would audit the project version under that dependency name.
 env:
@@ -25,14 +29,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       # Commit pins prevent a moved action tag from changing the release machinery.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           # These jobs need source access, not reusable Git credentials in later steps.
           persist-credentials: false
       # The action reads packageManager from package.json, and pinning a
       # version here as well makes it refuse to run.
-      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413  # v6.1.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
         with:
           # Read the exact X.Y.Z patch enforced by scripts/stack-checks.sh so
           # verify, publish, and local hooks stay on one patched Node 24 build.
@@ -57,8 +61,9 @@ jobs:
       - run: pnpm test:golden
       - run: pnpm test:terminal
       # Real profile checks reuse the verified host release; no global installation or credentials.
+      # Installs an exact verified release outside this plugin's lockfile with --ignore-scripts and verifies signatures next.
       - name: Install dogfood host
-        run: |
+        run: |  # zizmor: ignore[adhoc-packages]
           version="$(node -p 'Object.keys(require("./package.json").dsh.compatibility.dshReleases)[0]')"
           npm install --prefix "$RUNNER_TEMP/dsh-dogfood-host" --ignore-scripts --no-audit --no-fund "@deepseek-ai/dsh@$version"
           npm audit signatures --prefix "$RUNNER_TEMP/dsh-dogfood-host"
@@ -82,18 +87,18 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
-      id-token: write # Mints the OIDC token npm exchanges for a short-lived publish credential.
+      id-token: write  # Mints the OIDC token npm exchanges for a short-lived publish credential.
     steps:
       # Commit pins prevent a moved action tag from changing the release machinery.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           # These jobs need source access, not reusable Git credentials in later steps.
           persist-credentials: false
       # The action reads packageManager from package.json, and pinning a
       # version here as well makes it refuse to run.
-      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413  # v6.1.0
       # Node 24 bundles npm >= 11.5.1, the minimum for trusted publishing.
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
         with:
           node-version-file: mise.toml
           registry-url: 'https://registry.npmjs.org'
@@ -107,4 +112,4 @@ jobs:
       # trusted-publisher match is misconfigured. zizmor's use-trusted-publishing
       # cannot see that this npm publish already authenticates through OIDC
       # trusted publishing (id-token above, no stored token), so it is ignored here.
-      - run: npm publish --provenance --access public # zizmor: ignore[use-trusted-publishing]
+      - run: npm publish --provenance --access public  # zizmor: ignore[use-trusted-publishing]

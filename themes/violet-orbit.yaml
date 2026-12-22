@@ -28,161 +28,161 @@ tokens:
   # A reader's own turn. Pi fills the row, but this surface already frames it,
   # and a band inside that frame treats one fact twice: it reads as a selected
   # row rather than as the reader's own words. The shade carries over alone.
-  transcript.user: { fg: user }  # userMessageText
+  transcript.user: {fg: user}  # userMessageText
   # A submitted prompt keeps its current shade without borrowing the editor setting.
-  transcript.user.border: { fg: '#6f76c9' }
+  transcript.user.border: {fg: '#6f76c9'}
   # The reply's own frame. Pi has no box around a reply, so there is no pi key to
   # carry over; the violet family it would otherwise borrow disappears against the
   # answer it holds, and a neutral gold is what keeps the frame a container.
-  transcript.assistant.border: { fg: '#a89771' }
-  transcript.notice: { fg: muted }  # unchanged from the shipped table
-  transcript.marker: { fg: muted }  # unchanged from the shipped table
-  transcript.reasoning.summary: { fg: faint, italic: true }  # unchanged from the shipped table
-  transcript.reasoning.body: { fg: faint }  # unchanged from the shipped table
-  transcript.reasoning.hint: { fg: faint, italic: true }  # unchanged from the shipped table
+  transcript.assistant.border: {fg: '#a89771'}
+  transcript.notice: {fg: muted}  # unchanged from the shipped table
+  transcript.marker: {fg: muted}  # unchanged from the shipped table
+  transcript.reasoning.summary: {fg: faint, italic: true}  # unchanged from the shipped table
+  transcript.reasoning.body: {fg: faint}  # unchanged from the shipped table
+  transcript.reasoning.hint: {fg: faint, italic: true}  # unchanged from the shipped table
   # A tool's label. Pi draws it periwinkle rather than this surface's amber,
   # which is the single change that moves the card family into the theme.
-  tool.title: { fg: '#8197f7' }  # toolTitle
-  tool.glyph: { fg: '#8197f7' }  # toolTitle
+  tool.title: {fg: '#8197f7'}  # toolTitle
+  tool.glyph: {fg: '#8197f7'}  # toolTitle
   # The skill name rides beside the label on the same row, so it needs a violet
   # the periwinkle label can be read against — neither the label's own hue nor
   # the argument's dark slate, which is chosen for a path rather than a name.
-  tool.skill: { fg: '#C9A3D9' }
-  tool.args: { fg: arg }  # unchanged from the shipped table
-  tool.stat.added: { fg: added }  # unchanged from the shipped table
-  tool.stat.changed: { fg: warn }  # unchanged from the shipped table
-  tool.stat.removed: { fg: removed }  # unchanged from the shipped table
-  tool.stat.size: { fg: muted }  # unchanged from the shipped table
-  tool.stat.separator: { fg: muted }  # unchanged from the shipped table
-  tool.detail: { fg: muted }  # unchanged from the shipped table
-  tool.hint: { fg: muted }  # unchanged from the shipped table
-  tool.failed.title: { fg: removed }  # unchanged from the shipped table
-  tool.failed.glyph: { fg: removed }  # unchanged from the shipped table
-  tool.running.title: { fg: warn }  # unchanged from the shipped table
-  tool.running.elapsed: { fg: warn }  # unchanged from the shipped table
-  tool.elapsed.done: { fg: muted, italic: true }  # unchanged from the shipped table
-  tool.subcall.title: { fg: muted }  # unchanged from the shipped table
-  tool.subcall.running: { fg: warn }  # unchanged from the shipped table
-  tool.subcall.args: { fg: arg }  # unchanged from the shipped table
-  tool.diff.header: { fg: muted }  # unchanged from the shipped table
+  tool.skill: {fg: '#C9A3D9'}
+  tool.args: {fg: arg}  # unchanged from the shipped table
+  tool.stat.added: {fg: added}  # unchanged from the shipped table
+  tool.stat.changed: {fg: warn}  # unchanged from the shipped table
+  tool.stat.removed: {fg: removed}  # unchanged from the shipped table
+  tool.stat.size: {fg: muted}  # unchanged from the shipped table
+  tool.stat.separator: {fg: muted}  # unchanged from the shipped table
+  tool.detail: {fg: muted}  # unchanged from the shipped table
+  tool.hint: {fg: muted}  # unchanged from the shipped table
+  tool.failed.title: {fg: removed}  # unchanged from the shipped table
+  tool.failed.glyph: {fg: removed}  # unchanged from the shipped table
+  tool.running.title: {fg: warn}  # unchanged from the shipped table
+  tool.running.elapsed: {fg: warn}  # unchanged from the shipped table
+  tool.elapsed.done: {fg: muted, italic: true}  # unchanged from the shipped table
+  tool.subcall.title: {fg: muted}  # unchanged from the shipped table
+  tool.subcall.running: {fg: warn}  # unchanged from the shipped table
+  tool.subcall.args: {fg: arg}  # unchanged from the shipped table
+  tool.diff.header: {fg: muted}  # unchanged from the shipped table
   # Context lines and numbering recede, as they do in pi.
-  tool.diff.hunk: { fg: '#8b90b8' }  # toolDiffContext
-  tool.diff.added: { fg: added }  # unchanged from the shipped table
-  tool.diff.removed: { fg: removed }  # unchanged from the shipped table
-  tool.read.header: { fg: muted }  # unchanged from the shipped table
-  tool.read.lineNumber: { fg: '#6f759d' }  # syntaxComment
+  tool.diff.hunk: {fg: '#8b90b8'}  # toolDiffContext
+  tool.diff.added: {fg: added}  # unchanged from the shipped table
+  tool.diff.removed: {fg: removed}  # unchanged from the shipped table
+  tool.read.header: {fg: muted}  # unchanged from the shipped table
+  tool.read.lineNumber: {fg: '#6f759d'}  # syntaxComment
   # Card bodies. Pi draws a call's output near the body text rather than
   # muted; keeping that is what makes the theme read as high-contrast.
-  tool.read.line: { fg: '#d6d8f5' }  # toolDiffText
-  tool.search.path: { fg: muted }  # unchanged from the shipped table
-  tool.search.lineNumber: { fg: '#6f759d' }  # syntaxComment
+  tool.read.line: {fg: '#d6d8f5'}  # toolDiffText
+  tool.search.path: {fg: muted}  # unchanged from the shipped table
+  tool.search.lineNumber: {fg: '#6f759d'}  # syntaxComment
   # A search hit is the one row the reader is scanning for, and pi gives that
   # "find me" job to its inline-code amber.
-  tool.search.match: { fg: '#fb9e24' }  # mdCode
-  tool.search.truncated: { fg: muted }  # unchanged from the shipped table
+  tool.search.match: {fg: '#fb9e24'}  # mdCode
+  tool.search.truncated: {fg: muted}  # unchanged from the shipped table
   # Pi's shell mode is its own shade, and this surface's cwd is the same fact.
-  tool.terminal.cwd: { fg: '#99f6e4' }  # bashMode
-  tool.terminal.status: { fg: muted }  # unchanged from the shipped table
-  tool.terminal.output: { fg: '#d6d8f5' }  # toolOutput
-  tool.web.url: { fg: '#93c5fd' }  # mdLink
-  tool.web.source: { fg: muted }  # unchanged from the shipped table
-  tool.web.truncated: { fg: muted }  # unchanged from the shipped table
-  tool.generic.detail: { fg: '#d6d8f5' }  # toolOutput
-  markdown.heading: { fg: '#b5b5ff', bold: true }  # mdHeading
-  markdown.link: { fg: '#93c5fd', underline: true }  # mdLink
-  markdown.linkUrl: { fg: '#7dd3fc' }  # mdLinkUrl
-  markdown.code: { fg: '#fb9e24' }  # mdCode
-  markdown.codeBlock: { fg: '#e3e5ff' }  # mdCodeBlock
-  markdown.codeBlockBorder: { fg: '#4a4d76' }  # mdCodeBlockBorder
-  markdown.quote: { fg: '#c7c9e8' }  # mdQuote
-  markdown.quoteBorder: { fg: '#777bff' }  # mdQuoteBorder
-  markdown.hr: { fg: '#3c3f61' }  # mdHr
-  markdown.listBullet: { fg: '#a5b4fc' }  # mdListBullet
-  markdown.bold: { bold: true }  # unchanged from the shipped table
-  markdown.italic: { italic: true }  # unchanged from the shipped table
-  markdown.strikethrough: { strike: true }  # unchanged from the shipped table
-  markdown.underline: { underline: true }  # unchanged from the shipped table
-  markdown.diff.header: { fg: muted }  # unchanged from the shipped table
-  markdown.diff.hunk: { fg: muted }  # unchanged from the shipped table
+  tool.terminal.cwd: {fg: '#99f6e4'}  # bashMode
+  tool.terminal.status: {fg: muted}  # unchanged from the shipped table
+  tool.terminal.output: {fg: '#d6d8f5'}  # toolOutput
+  tool.web.url: {fg: '#93c5fd'}  # mdLink
+  tool.web.source: {fg: muted}  # unchanged from the shipped table
+  tool.web.truncated: {fg: muted}  # unchanged from the shipped table
+  tool.generic.detail: {fg: '#d6d8f5'}  # toolOutput
+  markdown.heading: {fg: '#b5b5ff', bold: true}  # mdHeading
+  markdown.link: {fg: '#93c5fd', underline: true}  # mdLink
+  markdown.linkUrl: {fg: '#7dd3fc'}  # mdLinkUrl
+  markdown.code: {fg: '#fb9e24'}  # mdCode
+  markdown.codeBlock: {fg: '#e3e5ff'}  # mdCodeBlock
+  markdown.codeBlockBorder: {fg: '#4a4d76'}  # mdCodeBlockBorder
+  markdown.quote: {fg: '#c7c9e8'}  # mdQuote
+  markdown.quoteBorder: {fg: '#777bff'}  # mdQuoteBorder
+  markdown.hr: {fg: '#3c3f61'}  # mdHr
+  markdown.listBullet: {fg: '#a5b4fc'}  # mdListBullet
+  markdown.bold: {bold: true}  # unchanged from the shipped table
+  markdown.italic: {italic: true}  # unchanged from the shipped table
+  markdown.strikethrough: {strike: true}  # unchanged from the shipped table
+  markdown.underline: {underline: true}  # unchanged from the shipped table
+  markdown.diff.header: {fg: muted}  # unchanged from the shipped table
+  markdown.diff.hunk: {fg: muted}  # unchanged from the shipped table
   markdown.diff.context: {}  # unchanged from the shipped table
-  markdown.diff.added: { fg: added }  # unchanged from the shipped table
-  markdown.diff.removed: { fg: removed }  # unchanged from the shipped table
-  markdown.diff.addedEmphasis: { inherit: markdown.diff.added, bg: '#1e3d24' }  # unchanged from the shipped table
-  markdown.diff.removedEmphasis: { inherit: markdown.diff.removed, bg: '#472424' }  # unchanged from the shipped table
-  markdown.diagram.border: { fg: '#343652' }  # border
-  markdown.diagram.text: { fg: '#e3e5ff' }  # mdCodeBlock
-  markdown.diagram.edge: { fg: accent }
-  markdown.diagram.edgeLabel: { fg: muted }  # unchanged from the shipped table
-  markdown.diagram.title: { fg: '#b5b5ff', bold: true }  # mdHeading
-  markdown.diagram.warning: { fg: warn }  # unchanged from the shipped table
+  markdown.diff.added: {fg: added}  # unchanged from the shipped table
+  markdown.diff.removed: {fg: removed}  # unchanged from the shipped table
+  markdown.diff.addedEmphasis: {inherit: markdown.diff.added, bg: '#1e3d24'}  # unchanged from the shipped table
+  markdown.diff.removedEmphasis: {inherit: markdown.diff.removed, bg: '#472424'}  # unchanged from the shipped table
+  markdown.diagram.border: {fg: '#343652'}  # border
+  markdown.diagram.text: {fg: '#e3e5ff'}  # mdCodeBlock
+  markdown.diagram.edge: {fg: accent}
+  markdown.diagram.edgeLabel: {fg: muted}  # unchanged from the shipped table
+  markdown.diagram.title: {fg: '#b5b5ff', bold: true}  # mdHeading
+  markdown.diagram.warning: {fg: warn}  # unchanged from the shipped table
   # The current row of a list is a violet band in pi, not a bold row.
-  picker.title: { fg: accent, bold: true }
-  picker.glyph: { fg: accent, bold: true }
-  picker.note: { fg: '#a7a7ff', bold: true }  # customMessageLabel
-  picker.filter: { fg: muted }  # unchanged from the shipped table
+  picker.title: {fg: accent, bold: true}
+  picker.glyph: {fg: accent, bold: true}
+  picker.note: {fg: '#a7a7ff', bold: true}  # customMessageLabel
+  picker.filter: {fg: muted}  # unchanged from the shipped table
   picker.row: {}  # unchanged from the shipped table
-  picker.rowCurrent: { fg: '#a7a7ff', bg: '#2e315c', bold: true }  # customMessageLabel, selectedBg
-  picker.scrollNewer: { fg: muted }  # unchanged from the shipped table
-  picker.scrollOlder: { fg: muted }  # unchanged from the shipped table
-  picker.hint: { fg: muted }  # unchanged from the shipped table
-  picker.cursor: { fg: accent }
-  picker.border: { fg: '#343652' }  # border
-  gate.title: { fg: '#b5b5ff', bold: true }  # mdHeading
+  picker.rowCurrent: {fg: '#a7a7ff', bg: '#2e315c', bold: true}  # customMessageLabel, selectedBg
+  picker.scrollNewer: {fg: muted}  # unchanged from the shipped table
+  picker.scrollOlder: {fg: muted}  # unchanged from the shipped table
+  picker.hint: {fg: muted}  # unchanged from the shipped table
+  picker.cursor: {fg: accent}
+  picker.border: {fg: '#343652'}  # border
+  gate.title: {fg: '#b5b5ff', bold: true}  # mdHeading
   # A gate is the one place the surface stops the reader, so the two glyphs
   # take pi's warning and accent rather than the shipped default weight.
-  gate.glyphApproval: { fg: warn, bold: true }
-  gate.glyphQuestion: { fg: accent, bold: true }
-  gate.detail: { fg: muted }  # unchanged from the shipped table
+  gate.glyphApproval: {fg: warn, bold: true}
+  gate.glyphQuestion: {fg: accent, bold: true}
+  gate.detail: {fg: muted}  # unchanged from the shipped table
   gate.option: {}  # unchanged from the shipped table
-  gate.optionCurrent: { fg: '#a7a7ff', bg: '#2e315c', bold: true }  # selectedBg
-  gate.cursor: { fg: accent }
-  gate.hint: { fg: muted }  # unchanged from the shipped table
-  dock.goal: { fg: accent, bold: true }
-  dock.planMode: { fg: '#a7a7ff', bold: true }  # customMessageLabel
-  dock.todos.border: { fg: accent }  # accent
-  dock.todos.heading: { fg: '#b5b5ff', bold: true }  # mdHeading
-  dock.todos.pending: { fg: muted }  # unchanged from the shipped table
+  gate.optionCurrent: {fg: '#a7a7ff', bg: '#2e315c', bold: true}  # selectedBg
+  gate.cursor: {fg: accent}
+  gate.hint: {fg: muted}  # unchanged from the shipped table
+  dock.goal: {fg: accent, bold: true}
+  dock.planMode: {fg: '#a7a7ff', bold: true}  # customMessageLabel
+  dock.todos.border: {fg: accent}  # accent
+  dock.todos.heading: {fg: '#b5b5ff', bold: true}  # mdHeading
+  dock.todos.pending: {fg: muted}  # unchanged from the shipped table
   # Accent distinguishes active plan work from pending items; live delegations
   # and jobs remain watch-list context rather than sharing that emphasis.
-  dock.todos.inProgress: { fg: accent }
-  dock.todos.overflow: { fg: muted }  # unchanged from the shipped table
-  dock.subagents.border: { fg: faint }  # dim
-  dock.subagents.heading: { fg: '#b5b5ff', bold: true }  # mdHeading
-  dock.subagents.running: { fg: muted }  # unchanged from the shipped table
-  dock.subagents.overflow: { fg: muted }  # unchanged from the shipped table
-  dock.jobs.border: { fg: warn }  # warning
-  dock.jobs.heading: { fg: '#b5b5ff', bold: true }  # mdHeading
-  dock.jobs.running: { fg: muted }  # unchanged from the shipped table
-  dock.jobs.overflow: { fg: muted }  # unchanged from the shipped table
-  status.prefix: { fg: accent }  # unchanged from the shipped table
-  status.back: { fg: accent }  # unchanged from the shipped table
+  dock.todos.inProgress: {fg: accent}
+  dock.todos.overflow: {fg: muted}  # unchanged from the shipped table
+  dock.subagents.border: {fg: faint}  # dim
+  dock.subagents.heading: {fg: '#b5b5ff', bold: true}  # mdHeading
+  dock.subagents.running: {fg: muted}  # unchanged from the shipped table
+  dock.subagents.overflow: {fg: muted}  # unchanged from the shipped table
+  dock.jobs.border: {fg: warn}  # warning
+  dock.jobs.heading: {fg: '#b5b5ff', bold: true}  # mdHeading
+  dock.jobs.running: {fg: muted}  # unchanged from the shipped table
+  dock.jobs.overflow: {fg: muted}  # unchanged from the shipped table
+  status.prefix: {fg: accent}  # unchanged from the shipped table
+  status.back: {fg: accent}  # unchanged from the shipped table
   # Pi has no status bar, so this row is an adaptation: its facts stay muted,
   # and the two that are not facts — busy, and a draft left behind — take the
   # amber pi reserves for "look here" and the accent.
-  status.activity.working: { fg: warn }
-  status.activity.ready: { fg: muted }  # unchanged from the shipped table
-  status.elapsed: { fg: muted }  # unchanged from the shipped table
-  status.agentPreset: { fg: muted }  # unchanged from the shipped table
-  status.model: { fg: muted }  # unchanged from the shipped table
-  status.effort: { fg: muted }  # unchanged from the shipped table
-  status.permission: { fg: muted }  # unchanged from the shipped table
-  status.context: { fg: muted }  # unchanged from the shipped table
-  status.cache: { fg: muted }  # unchanged from the shipped table
-  status.stash: { fg: accent }  # unchanged from the shipped table
-  status.cwd: { fg: muted }  # unchanged from the shipped table
+  status.activity.working: {fg: warn}
+  status.activity.ready: {fg: muted}  # unchanged from the shipped table
+  status.elapsed: {fg: muted}  # unchanged from the shipped table
+  status.agentPreset: {fg: muted}  # unchanged from the shipped table
+  status.model: {fg: muted}  # unchanged from the shipped table
+  status.effort: {fg: muted}  # unchanged from the shipped table
+  status.permission: {fg: muted}  # unchanged from the shipped table
+  status.context: {fg: muted}  # unchanged from the shipped table
+  status.cache: {fg: muted}  # unchanged from the shipped table
+  status.stash: {fg: accent}  # unchanged from the shipped table
+  status.cwd: {fg: muted}  # unchanged from the shipped table
   # Pi draws its borders a shade above its background, which is what a
   # separator between facts is; the shipped muted grey reads as a fact itself.
-  status.separator: { fg: '#343652' }  # border
+  status.separator: {fg: '#343652'}  # border
   # The input bar owns its border even when the sent prompt starts at the same shade.
-  editor.border: { fg: '#6f76c9' }
+  editor.border: {fg: '#6f76c9'}
   # Submitted input recedes to distinguish waiting prompts from the editable draft.
-  editor.queued: { fg: faint, italic: true }
-  editor.queued.more: { fg: faint }
+  editor.queued: {fg: faint, italic: true}
+  editor.queued.more: {fg: faint}
   # History suggestions recede because they are not draft text until accepted.
-  editor.ghost: { dim: true }  # unchanged from the shipped table
+  editor.ghost: {dim: true}  # unchanged from the shipped table
   # Emphasize the completion to accept; descriptions and list state stay secondary.
-  editor.selectList.selectedPrefix: { fg: accent }  # unchanged from the shipped table
-  editor.selectList.selectedText: { fg: '#a7a7ff', bg: '#2e315c', bold: true }  # selectedBg
-  editor.selectList.description: { fg: faint }
-  editor.selectList.scrollInfo: { fg: faint }
-  editor.selectList.noMatch: { fg: faint }
+  editor.selectList.selectedPrefix: {fg: accent}  # unchanged from the shipped table
+  editor.selectList.selectedText: {fg: '#a7a7ff', bg: '#2e315c', bold: true}  # selectedBg
+  editor.selectList.description: {fg: faint}
+  editor.selectList.scrollInfo: {fg: faint}
+  editor.selectList.noMatch: {fg: faint}
