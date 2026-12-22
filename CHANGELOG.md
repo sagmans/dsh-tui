@@ -8,6 +8,8 @@ breaking change, and a patch carries only fixes.
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-22
+
 ### Compatibility
 
 - Verified harness release moves to dsh `0.3.0-rc.3`, the release the registry
@@ -1728,7 +1730,8 @@ Not published: release signature verification failed. Its changes ship in
 - Publication through npm OIDC trusted publishing, with the first version
   bootstrapped by hand ([#5](https://github.com/sagmans/dsh-tui/pull/5)).
 
-[Unreleased]: https://github.com/sagmans/dsh-tui/compare/v0.18.0...HEAD
+[Unreleased]: https://github.com/sagmans/dsh-tui/compare/v0.19.0...HEAD
+[0.19.0]: https://github.com/sagmans/dsh-tui/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/sagmans/dsh-tui/compare/v0.17.1...v0.18.0
 [0.17.1]: https://github.com/sagmans/dsh-tui/compare/v0.17.0...v0.17.1
 [0.17.0]: https://github.com/sagmans/dsh-tui/compare/v0.16.0...v0.17.0
